@@ -2017,6 +2017,150 @@ deactivate system syslog host 10.1.0.70`);
   });
 });
 
+// Read back a stored (uncompressed) zip: the central directory, then each entry,
+// checking every CRC against Node's own.
+function unzipStored(buf){
+  const zlib = require("zlib");
+  const eocd = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  ok(eocd !== -1, "end of central directory");
+  const count = buf.readUInt16LE(eocd + 10), cdAt = buf.readUInt32LE(eocd + 16);
+  const files = {};
+  let at = cdAt;
+  for(let i = 0; i < count; i++){
+    eq(buf.readUInt32LE(at), 0x02014b50, "central directory entry");
+    const crc = buf.readUInt32LE(at + 16), size = buf.readUInt32LE(at + 20), nlen = buf.readUInt16LE(at + 28);
+    const name = buf.slice(at + 46, at + 46 + nlen).toString("utf8"), local = buf.readUInt32LE(at + 42);
+    eq(buf.readUInt32LE(local), 0x04034b50, "local header for " + name);
+    const lnlen = buf.readUInt16LE(local + 26), start = local + 30 + lnlen;
+    const data = buf.slice(start, start + size);
+    eq(zlib.crc32(data) >>> 0, crc, "crc of " + name);
+    files[name] = data.toString("utf8");
+    at += 46 + nlen;
+  }
+  return files;
+}
+function exportZip(t){
+  const got = [];
+  t.window.HTMLAnchorElement.prototype.click = function(){ got.push({ name:this.download, href:this.href }); };
+  t.$("allBtn").click();
+  eq(got.length, 1);
+  return { name: got[0].name, files: unzipStored(Buffer.from(got[0].href.split(",")[1], "base64")) };
+}
+
+describe("junos-config-report / export", () => {
+  it("exports everything as a zip: a full report and one CSV per section", () => {
+    const t = load("junos-config-report.html");
+    t.$("sampleBtn").click();
+    const z = exportZip(t);
+    eq(z.name, "edge-srx-01-junos-report.zip");
+    const names = Object.keys(z.files);
+    eq(names[0], "report.md");
+    ["device","findings","interfaces","zones","routes","routing-instances","policies","address-book",
+     "applications","ipsec-vpns","ipsec-sas","ike-sas","logging-destinations","policy-logging","hit-counts","flow-match"]
+      .forEach(k => ok(names.some(n => n.endsWith("-" + k + ".csv")), k + ".csv"));
+    eq(t.errors, []);
+  });
+
+  it("puts every section in the report, saying so where the paste had none", () => {
+    const t = load("junos-config-report.html");
+    t.$("sampleBtn").click();
+    const md = exportZip(t).files["report.md"];
+    ["# Junos Config Report — edge-srx-01", "## Device", "## Findings", "## Interfaces", "## Zones", "## Routes",
+     "## Routing instances", "## Security policies", "## Address book", "## Applications", "## IPsec VPNs",
+     "## Live IPsec SAs", "## Live IKE SAs", "## Logging destinations", "## What each policy logs",
+     "## Policy hit counts", "## Config groups", "## Flow test"].forEach(h => includes(md, h));
+    includes(md, "## Config groups\n\n_Nothing in this paste._", "the sample has no groups");
+    includes(md, "| reth0.0 |");
+    includes(md, "| 0x0a2b3c4d |");
+    includes(md, "**permit** by allow-web", "the flow answer");
+  });
+
+  it("exports everything whatever the screen is filtered to", () => {
+    const t = load("junos-config-report.html");
+    t.$("sampleBtn").click();
+    const full = exportZip(t).files;
+    t.$("filter").value = "nothing-matches-this";
+    t.$("filter").dispatchEvent(new t.window.Event("input"));
+    t.$("problemsOnly").click();
+    t.$("activeOnly").click();
+    const filtered = exportZip(t).files;
+    eq(Object.keys(filtered), Object.keys(full));
+    Object.keys(full).filter(n => n.endsWith(".csv")).forEach(n => eq(filtered[n], full[n], n));
+    eq(t.$("filter").value, "nothing-matches-this");
+    t.$("viewPolicies").click();
+    includes(t.text("table"), "No policies match the current filter", "the screen keeps its filter afterwards");
+  });
+
+  it("leaves out a section's CSV when there is nothing in it", () => {
+    const t = load("junos-config-report.html");
+    t.$("raw").value = IFACES + BRACE_ZONES;
+    t.$("parseBtn").click();
+    const names = Object.keys(exportZip(t).files);
+    ok(names.some(n => /-interfaces\.csv$/.test(n)));
+    ok(!names.some(n => /-ipsec-sas\.csv$|-hit-counts\.csv$|-flow-match\.csv$/.test(n)));
+  });
+
+  it("carries no key material into any exported file", () => {
+    const t = load("junos-config-report.html");
+    t.$("raw").value = IFACES + BRACE_ZONES + `
+set security ike policy p pre-shared-key ascii-text "$9$abcdefSECRETghij"
+set system root-authentication encrypted-password "$6$saltSECRETsalt$hash"
+set snmp community s3cretCommunity authorization read-only
+set security ike gateway gw ike-policy p
+set security ike gateway gw address 198.51.100.77`;
+    t.$("parseBtn").click();
+    const files = exportZip(t).files;
+    Object.entries(files).forEach(([n, text]) => {
+      excludes(text, "SECRET", n);
+      excludes(text, "$9$", n);
+      excludes(text, "$6$", n);
+    });
+  });
+
+  it("writes CSVs Excel reads as UTF-8 and never as formulas", () => {
+    const t = load("junos-config-report.html");
+    t.$("raw").value = IFACES + `
+set interfaces reth1 unit 0 description "=HYPERLINK(""http://x"",""y"")"
+set interfaces reth0 unit 100 description "@SUM(1)"
+set interfaces reth0 unit 0 description "-10.1.0.0 users"`;
+    t.$("parseBtn").click();
+    const csv = exportZip(t).files[Object.keys(exportZip(t).files).find(n => n.endsWith("-interfaces.csv"))];
+    eq(csv.charCodeAt(0), 0xFEFF, "byte-order mark");
+    includes(csv, '"\'=HYPERLINK');
+    includes(csv, '"\'@SUM(1)"');
+    includes(csv, '"\'-10.1.0.0 users"');
+    const W = t.window;
+    t.$("raw").value = IFACES + `
+set interfaces reth0 unit 0 description "-2+3+cmd|' /C calc'!A0"`;
+    t.$("parseBtn").click();
+    const files = exportZip(t).files;
+    includes(files[Object.keys(files).find(n => n.endsWith("-interfaces.csv"))], `"'-2+3+cmd|`, "a digit after the dash is no excuse");
+  });
+
+  it("exports the overview as its findings and the zones view as its zones", () => {
+    const t = load("junos-config-report.html");
+    t.$("sampleBtn").click();
+    const got = [];
+    t.window.HTMLAnchorElement.prototype.click = function(){ got.push({ name:this.download, href:this.href }); };
+    const csvOf = () => decodeURIComponent(got[got.length - 1].href.split(",").slice(1).join(","));
+    t.$("viewOverview").click(); t.$("csvBtn").click();
+    eq(got[0].name, "edge-srx-01-findings.csv");
+    includes(csvOf().split("\n")[0], '"Level","Area","Item","Finding"');
+    includes(csvOf(), '"bad","VPN","to-partner"');
+    t.$("viewZones").click(); t.$("csvBtn").click();
+    eq(got[1].name, "edge-srx-01-zones.csv");
+    includes(csvOf().split("\n")[0], '"Zone","Kind","Node","Interfaces"');
+    includes(csvOf(), '"trust","security","","reth0.0, reth0.100"');
+  });
+
+  it("refuses to export before anything is built", () => {
+    const t = load("junos-config-report.html");
+    t.$("allBtn").click();
+    ok(t.$("msg").classList.contains("on"));
+    includes(t.text("msgTitle"), "Nothing to export");
+  });
+});
+
 describe("junos-config-report / one-shot commands and files", () => {
   const P = "user@srx> ";
   const SESSION = [

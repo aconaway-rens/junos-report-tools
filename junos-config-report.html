@@ -441,8 +441,9 @@ the configuration. Each capture is picked out and ticked off below."></textarea>
     <button class="ghost" id="sampleBtn">Load sample</button>
     <button class="ghost" id="clearBtn">Clear</button>
     <span class="spacer"></span>
-    <button class="ghost" id="csvBtn">Download CSV</button>
-    <button class="ghost" id="mdBtn">Copy Markdown</button>
+    <button class="ghost" id="csvBtn" title="The table on screen, as filtered">CSV of this view</button>
+    <button class="ghost" id="mdBtn" title="The table on screen, as filtered">Copy Markdown of this view</button>
+    <button id="allBtn" title="Every section, unfiltered: a Markdown report and one CSV per section">Export everything (.zip)</button>
   </div>
 
   <div class="msg" id="msg">
@@ -4954,62 +4955,243 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
   var FLOW_COLS = ["#","Policy","From zone","To zone","Action","Index","Sequence",
                    "Source addresses","Destination addresses","Applications","Result"];
 
-  function exportCols(){
-    if(state.view === "flow")     return FLOW_COLS;
-    if(state.view === "logging")  return logCols();
-    if(state.view === "ifaces")   return IF_COLS;
-    if(state.view === "policies") return POL_COLS;
-    if(state.view === "vpn")      return VPN_COLS;
-    return routeCols();
+  /* ---- one row builder per table ----
+     Each section below builds its rows from whatever the visible* filters allow.
+     The per-view buttons export the view as filtered on screen; Export everything
+     runs the same builders with every filter off, so the two cannot disagree.     */
+
+  function flowExportRows(){
+    var r = state.flowRes;
+    if(!r || !r.first) return [];
+    var ent = function(e){ return e.name + (e.addr ? " " + e.addr : ""); };
+    return [r.first].concat(r.later).map(function(b, i){
+      return [ String(i+1), b.name, b.from, b.to, b.action, b.index, b.seq,
+               b.src.map(ent).join(", "), b.dst.map(ent).join(", "),
+               b.apps.map(function(a){ var l = appLabel(a); return a.name + (l ? " (" + l + ")" : ""); }).join(", "),
+               i === 0 ? (r.isDefault ? "default policy" : "matched") : "never reached" ];
+    });
+  }
+  function policyExportRows(){
+    return visiblePolicies().map(function(p){
+      var it = policyItems(p);
+      return [ String(p.seq), p.from, p.to, p.name,
+               itemText(it.src) || "not set", itemText(it.dst) || "not set",
+               itemText(it.app) || "not set",
+               (p.action || "no action") + (p.tunnel ? " tunnel " + p.tunnel : "") +
+               (p.count ? " +count" : "") + (p.inactive ? " (inactive)" : ""),
+               logText(p) ];
+    });
+  }
+  function vpnExportRows(){
+    return visibleVpns().map(function(c){
+      var W = c.vpn, G = c.gw || {}, K = c.ikePol, P = c.ipsPol;
+      return [ c.name, W.bind || "", state.m.ifaceZone[W.bind] || "", W.gwName || "",
+               (G.addresses||[]).join(" ") || G.dynamic || "", G.extIf || "", G.version || "",
+               K ? K.mode : "", algoText(c.ikeProps, K ? K.proposalSet : ""),
+               W.ipsecPolicy || "", P ? P.pfs : "", algoText(c.ipsProps, P ? P.proposalSet : ""),
+               W.proxyLocal || "", W.proxyRemote || "",
+               c.sa ? c.sa.status : "not in this paste",
+               c.ikes.length ? c.ikes.map(function(k){ return k.state || k.status; }).join(" ") : "not in this paste",
+               c.ikes.map(function(k){ return k.exchange; }).filter(Boolean).join(" "),
+               c.ikes.map(function(k){ return [k.enc, k.auth, k.dh].filter(Boolean).join("/"); }).filter(Boolean).join(" ") ];
+    });
+  }
+  function routeExportRows(){
+    var cols = routeCols();
+    return visibleLegs().map(function(l){ return routeRow(l, cols); });
   }
 
-  function exportRows(){
-    if(state.view === "flow"){
-      var r = state.flowRes;
-      if(!r || !r.first) return [];
-      var ent = function(e){ return e.name + (e.addr ? " " + e.addr : ""); };
-      return [r.first].concat(r.later).map(function(b, i){
-        return [ String(i+1), b.name, b.from, b.to, b.action, b.index, b.seq,
-                 b.src.map(ent).join(", "), b.dst.map(ent).join(", "),
-                 b.apps.map(function(a){ var l = appLabel(a); return a.name + (l ? " (" + l + ")" : ""); }).join(", "),
-                 i === 0 ? (r.isDefault ? "default policy" : "matched") : "never reached" ];
-      });
+  // Every finding in the report in one list, with where it belongs. Worst first.
+  var FINDING_COLS = ["Level","Area","Item","Finding"];
+  function allFindings(m){
+    var out = [];
+    function add(area, item, notes){
+      (notes || []).forEach(function(n){ out.push({ level:n.level, area:area, item:item, text:n.text }); });
     }
-    if(state.view === "ifaces") return ifaceRows();
-    if(state.view === "logging") return visibleLogRows().map(logRow);
-    if(state.view === "policies"){
-      return visiblePolicies().map(function(p){
-        var it = policyItems(p);
-        return [ String(p.seq), p.from, p.to, p.name,
-                 itemText(it.src) || "not set", itemText(it.dst) || "not set",
-                 itemText(it.app) || "not set",
-                 (p.action || "no action") + (p.tunnel ? " tunnel " + p.tunnel : "") +
-                 (p.count ? " +count" : "") + (p.inactive ? " (inactive)" : ""),
-                 logText(p) ];
-      });
+    add("Overview", "", globalNotes(m));
+    m.zones.forEach(function(z){ add("Zone", z.name, z.notes); });
+    m.policies.forEach(function(p){ add("Policy", p.from + " → " + p.to + " " + p.name, p.notes); });
+    m.vpns.forEach(function(c){ add("VPN", c.name, vpnAllNotes(c)); });
+    m.orphanSAs.forEach(function(sa){ add("IPsec SA", sa.name, sa.notes); });
+    m.orphanIKE.forEach(function(k){ add("IKE SA", k.gwName || k.peer, k.notes); });
+    var L = m.logging;
+    add("Logging", "", L.notes);
+    L.sec.streams.forEach(function(st){ add("Log stream", st.name, st.notes); });
+    L.syslog.dests.forEach(function(d){ add("Syslog " + d.kind, d.name, d.notes); });
+    L.rows.forEach(function(r){ add("Policy logging", r.p.from + " → " + r.p.to + " " + r.p.name, r.notes); });
+    var rank = { bad:0, warn:1, info:2 };
+    return out.map(function(f, i){ f.i = i; return f; }).sort(function(a, b){
+      return (rank[a.level] - rank[b.level]) || (a.i - b.i);
+    });
+  }
+  function findingRows(){
+    return allFindings(state.m).filter(function(f){
+      if(state.problemsOnly && f.level === "info") return false;
+      return hit([f.level, f.area, f.item, f.text]);
+    }).map(function(f){ return [f.level, f.area, f.item, f.text]; });
+  }
+
+  var ZONE_COLS = ["Zone","Kind","Node","Interfaces","Routes","Routing tables","Screen",
+                   "Host inbound services","Host inbound protocols","Description","Inactive"];
+  function zoneRows(){
+    return visibleZones().map(function(z){
+      return [ z.name, z.kind, z.node || "", z.interfaces.join(", "), String((z.routes || []).length),
+               (z.tables || []).join(", "), z.screen || "", z.services.join(", "), z.protocols.join(", "),
+               z.desc || "", z.inactive ? "yes" : "" ];
+    });
+  }
+
+  function deviceRows(){
+    var m = state.m, G = m.groupInfo, L = m.logging;
+    return [
+      ["Host name", m.host], ["Junos version", m.version],
+      ["Configuration statements", String(m.stmtCount)],
+      ["Logical interfaces", String(m.ifx.order.length)], ["Zones", String(m.zones.length)],
+      ["Routes", String(m.routes.length)], ["Policies", String(m.policies.length)],
+      ["IPsec VPNs", String(m.vpns.length)], ["Routing instances", String(m.inst.order.length)],
+      ["Config groups", String(m.groups.length)], ["Statements inherited from groups", String(G.inherited)],
+      ["Groups applied nowhere", G.unapplied.join(", ")],
+      ["Security log mode", L.sec.mode || (L.sec.present ? "not set" : "")],
+      ["show route", m.opRouteCount ? plural(m.opRouteCount, "route") : "not in the paste"],
+      ["ipsec security-associations", m.sas.length ? plural(m.sas.length, "SA") : "not in the paste"],
+      ["ike security-associations", m.ikes.length ? plural(m.ikes.length, "SA") : "not in the paste"],
+      ["policies hit-count", m.hitRows.length ? plural(m.hitRows.length, "policy", "policies") : "not in the paste"],
+      ["Findings", String(countProblems(m)) + " warnings and faults, " + allFindings(m).length + " in all"]
+    ].map(function(r){ return [r[0], r[1] == null ? "" : String(r[1])]; });
+  }
+
+  var BOOK_COLS = ["Address book","Attached to zones","Name","Type","Value"];
+  function bookRows(){
+    var m = state.m, out = [];
+    m.books.order.forEach(function(n){
+      var B = m.books.books[n], k;
+      for(k in B.addresses) if(B.addresses.hasOwnProperty(k)) out.push([n, B.zones.join(", "), k, "address", B.addresses[k]]);
+      for(k in B.sets) if(B.sets.hasOwnProperty(k)) out.push([n, B.zones.join(", "), k, "address-set", B.sets[k].join(", ")]);
+    });
+    return out.filter(function(r){ return hit(r); });
+  }
+
+  var APP_COLS = ["Name","Type","Protocol","Destination port","Source port","ICMP","Terms","Members"];
+  function appRows(){
+    var A = state.m.apps, out = [], k, x;
+    for(k in A.apps) if(A.apps.hasOwnProperty(k)){
+      x = A.apps[k];
+      out.push([k, "application", x.protocol, x.dport, x.sport, x.icmp, x.terms ? String(x.terms) : "", ""]);
     }
-    if(state.view === "vpn"){
-      return visibleVpns().map(function(c){
-        var W = c.vpn, G = c.gw || {}, K = c.ikePol, P = c.ipsPol;
-        return [ c.name, W.bind || "", state.m.ifaceZone[W.bind] || "", W.gwName || "",
-                 (G.addresses||[]).join(" ") || G.dynamic || "", G.extIf || "", G.version || "",
-                 K ? K.mode : "", algoText(c.ikeProps, K ? K.proposalSet : ""),
-                 W.ipsecPolicy || "", P ? P.pfs : "", algoText(c.ipsProps, P ? P.proposalSet : ""),
-                 W.proxyLocal || "", W.proxyRemote || "",
-                 c.sa ? c.sa.status : "not in this paste",
-                 c.ikes.length ? c.ikes.map(function(k){ return k.state || k.status; }).join(" ") : "not in this paste",
-                 c.ikes.map(function(k){ return k.exchange; }).filter(Boolean).join(" "),
-                 c.ikes.map(function(k){ return [k.enc, k.auth, k.dh].filter(Boolean).join("/"); }).filter(Boolean).join(" ") ];
+    for(k in A.sets) if(A.sets.hasOwnProperty(k)) out.push([k, "application-set", "", "", "", "", "", A.sets[k].join(", ")]);
+    return out.filter(function(r){ return hit(r); });
+  }
+
+  var INST_COLS = ["Instance","Type","Interfaces","Route distinguisher"];
+  function instRows(){
+    var I = state.m.inst;
+    return I.order.map(function(n){ var R = I.map[n]; return [n, R.type, R.interfaces.join(", "), R.rd]; })
+      .filter(function(r){ return hit(r); });
+  }
+
+  var SA_COLS = ["Node","VPN","ID","Bind interface","Local gateway","Remote gateway","Status","Direction",
+                 "SPI","State","Protocol","Encryption","Authentication","Hard lifetime (s)","Soft lifetime (s)"];
+  function saRows(){
+    var out = [];
+    state.m.sas.forEach(function(sa){
+      var dirs = sa.directions && sa.directions.length ? sa.directions : [{}];
+      dirs.forEach(function(d){
+        out.push([ sa.node, sa.name, sa.id, sa.bind, sa.localGw, sa.remoteGw, sa.status, d.dir || "",
+                   d.spi || "", d.state || "", d.protocol || "", d.enc || "", d.auth || "",
+                   d.hard == null ? "" : String(d.hard), d.soft == null ? "" : String(d.soft) ]);
       });
-    }
-    var cols = routeCols();
-    if(state.view === "routes") return visibleLegs().map(function(l){ return routeRow(l, cols); });
-    // Overview, zones and diagram all export the route-to-zone join, which is the
-    // question those views exist to answer.
-    return state.m.legs.filter(function(l){
-      if(state.activeOnly && !l.active) return false;
-      return legMatches(l);
-    }).map(function(l){ return routeRow(l, cols); });
+    });
+    return out.filter(function(r){ return hit(r); });
+  }
+
+  var IKE_COLS = ["Node","Peer","Gateway","Index","State","Role","Exchange","Authentication method",
+                  "Encryption","Authentication","PRF","DH group","Lifetime (s)","Local","Peer IKE ID"];
+  function ikeRows(){
+    return state.m.ikes.map(function(k){
+      return [ k.node, k.peer, k.gwName, k.index, k.state, k.role, k.exchange, k.authMethod,
+               k.enc, k.auth, k.prf, k.dh, k.lifetime == null ? "" : String(k.lifetime), k.local, k.peerId ];
+    }).filter(function(r){ return hit(r); });
+  }
+
+  var DEST_COLS = ["Type","Target","Details","Carries","Format / transport","Session logs","Why not",
+                   "Leaves via","Inherited from group","Inactive"];
+  function destRows(){
+    return visibleLogDests().map(function(r){
+      var d = r.d;
+      return [ r.label, r.target, r.sub, r.carry, r.fmt, d.kind === "user" || d.kind === "console" ? "" : d.sessions,
+               d.sessions === "yes" ? "" : d.why || "", d.via || "", (d.from || []).join(", "), d.inactive ? "yes" : "" ];
+    });
+  }
+
+  // The Logging view's table as it is on screen, plus where each flag came from.
+  function polLogCols(){ return logCols().concat(["Inherited from group"]); }
+  function polLogRows(){
+    return visibleLogRows().map(function(r){
+      return logRow(r).concat([uniq([r.initFrom, r.closeFrom].filter(Boolean)).join(", ")]);
+    });
+  }
+
+  var HIT_COLS = ["Node","Logical system","Index","From zone","To zone","Policy","Policy count","Action","In the configuration"];
+  function hitRows(){
+    var stray = state.m.logging.stray;
+    return state.m.hitRows.map(function(h){
+      return [ h.node, h.lsys, h.index, h.from, h.to, h.name, String(h.count), h.action,
+               stray.indexOf(h.name) === -1 ? "yes" : "no" ];
+    }).filter(function(r){ return hit(r); });
+  }
+
+  var GROUP_COLS = ["Group","Applied","Statements inherited"];
+  function groupRows(){
+    var m = state.m, G = m.groupInfo;
+    return m.groups.map(function(g){
+      var n = m.flat.filter(function(r){ return r.inh === g; }).length;
+      var how = G.reached.indexOf(g) !== -1 ? "yes"
+              : (G.nodeGroup && /^node\d+$/.test(g) ? "through ${node} - not expanded here" : "no");
+      return [g, how, String(n)];
+    }).filter(function(r){ return hit(r); });
+  }
+
+  // Everything the report knows, in reading order. cols may depend on the model.
+  var SECTIONS = [
+    { key:"device",               title:"Device",                     cols:function(){ return ["Field","Value"]; }, rows:deviceRows },
+    { key:"findings",             title:"Findings",                   cols:function(){ return FINDING_COLS; }, rows:findingRows },
+    { key:"interfaces",           title:"Interfaces",                 cols:function(){ return IF_COLS; },      rows:ifaceRows },
+    { key:"zones",                title:"Zones",                      cols:function(){ return ZONE_COLS; },    rows:zoneRows },
+    { key:"routes",               title:"Routes",                     cols:routeCols,                          rows:routeExportRows },
+    { key:"routing-instances",    title:"Routing instances",          cols:function(){ return INST_COLS; },    rows:instRows },
+    { key:"policies",             title:"Security policies",          cols:function(){ return POL_COLS; },     rows:policyExportRows },
+    { key:"address-book",         title:"Address book",               cols:function(){ return BOOK_COLS; },    rows:bookRows },
+    { key:"applications",         title:"Applications",               cols:function(){ return APP_COLS; },     rows:appRows },
+    { key:"ipsec-vpns",           title:"IPsec VPNs",                 cols:function(){ return VPN_COLS; },     rows:vpnExportRows },
+    { key:"ipsec-sas",            title:"Live IPsec SAs",             cols:function(){ return SA_COLS; },      rows:saRows },
+    { key:"ike-sas",              title:"Live IKE SAs",               cols:function(){ return IKE_COLS; },     rows:ikeRows },
+    { key:"logging-destinations", title:"Logging destinations",       cols:function(){ return DEST_COLS; },    rows:destRows },
+    { key:"policy-logging",       title:"What each policy logs",      cols:polLogCols,                         rows:polLogRows },
+    { key:"hit-counts",           title:"Policy hit counts",          cols:function(){ return HIT_COLS; },     rows:hitRows },
+    { key:"config-groups",        title:"Config groups",              cols:function(){ return GROUP_COLS; },   rows:groupRows },
+    { key:"flow-match",           title:"Flow test",                  cols:function(){ return FLOW_COLS; },    rows:flowExportRows }
+  ];
+  function section(key){
+    for(var i=0;i<SECTIONS.length;i++) if(SECTIONS[i].key === key) return SECTIONS[i];
+    return null;
+  }
+
+  // The section a view's buttons export. Overview is its findings; the diagram is the
+  // route-to-zone join it draws.
+  var VIEW_SECTION = { overview:"findings", ifaces:"interfaces", zones:"zones", routes:"routes",
+                       diagram:"routes", policies:"policies", vpn:"ipsec-vpns", flow:"flow-match",
+                       logging:"policy-logging" };
+  function viewSection(){ return section(VIEW_SECTION[state.view] || "routes"); }
+
+  function exportCols(){ return viewSection().cols(); }
+  function exportRows(){ return viewSection().rows(); }
+
+  // Run fn with every filter and toggle off, so it sees everything that was parsed.
+  function unfiltered(fn){
+    var keep = { filter:state.filter, activeOnly:state.activeOnly, problemsOnly:state.problemsOnly };
+    state.filter = ""; state.activeOnly = false; state.problemsOnly = false;
+    try { return fn(); }
+    finally { state.filter = keep.filter; state.activeOnly = keep.activeOnly; state.problemsOnly = keep.problemsOnly; }
   }
 
   // The host-name lands in a download filename, so keep it to safe characters.
@@ -5018,15 +5200,31 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
     return h ? h + "-" : "";
   }
   function exportName(){
-    var base = { ifaces:"interfaces", policies:"security-policies", vpn:"ipsec-vpns", flow:"flow-match",
-                 logging:"logging" }[state.view] || "routes-by-zone";
+    var base = { overview:"findings", ifaces:"interfaces", zones:"zones", policies:"security-policies",
+                 vpn:"ipsec-vpns", flow:"flow-match", logging:"logging" }[state.view] || "routes-by-zone";
     return hostSlug() + base;
   }
 
-  function toCSV(){
-    var qt = function(v){ return '"' + String(v==null?"":v).replace(/"/g,'""') + '"'; };
-    return [exportCols().map(qt).join(",")]
-      .concat(exportRows().map(function(r){ return r.map(qt).join(","); })).join("\n");
+  // A cell Excel would run as a formula is kept as text. Configuration text is
+  // untrusted, and a description can say anything.
+  function csvCell(v){
+    var t = String(v == null ? "" : v);
+    // A leading "-" is a formula too ("-2+3+cmd|..." is a known payload); only a bare
+    // number is left alone.
+    if(/^[=+@\t\r]/.test(t) || (/^-/.test(t) && !/^-\d+(\.\d+)?$/.test(t))) t = "'" + t;
+    return '"' + t.replace(/"/g, '""') + '"';
+  }
+  // The byte-order mark is what makes Excel read the file as UTF-8 (arrows, dots).
+  function csvOf(cols, rows){
+    return "\uFEFF" + [cols.map(csvCell).join(",")]
+      .concat(rows.map(function(r){ return r.map(csvCell).join(","); })).join("\n");
+  }
+  function toCSV(){ return csvOf(exportCols(), exportRows()); }
+
+  function mdTable(cols, rows){
+    var cell = function(c){ return String(c == null || c === "" ? "-" : c).replace(/\|/g, "\\|").replace(/\r?\n/g, " "); };
+    return ["| " + cols.map(cell).join(" | ") + " |", "|" + cols.map(function(){ return "---"; }).join("|") + "|"]
+      .concat(rows.map(function(r){ return "| " + r.map(cell).join(" | ") + " |"; })).join("\n");
   }
   // The flow view's answer is a sentence before it is a table.
   function flowMarkdownHead(){
@@ -5062,19 +5260,95 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
   }
 
   function toMarkdown(){
-    var cols = exportCols();
     var lead = state.view === "flow" ? flowMarkdownHead() : (state.view === "logging" ? loggingMarkdownHead() : "");
-    return lead + ["| " + cols.join(" | ") + " |", "|" + cols.map(function(){ return "---"; }).join("|") + "|"]
-      .concat(exportRows().map(function(r){
-        return "| " + r.map(function(c){ return String(c || "-").replace(/\|/g,"\\|"); }).join(" | ") + " |";
-      })).join("\n");
+    return lead + mdTable(exportCols(), exportRows());
+  }
+
+  /* ---- everything ----
+     One Markdown report with every section, and one CSV per section, in a zip. The
+     zip is written here (stored, not compressed) so there is still nothing to load. */
+
+  function fullReport(){
+    var m = state.m, out = [];
+    out.push("# Junos Config Report" + (m.host ? " \u2014 " + m.host : ""), "");
+    out.push("Built " + new Date().toISOString().replace("T", " ").slice(0, 16) + " UTC from the configuration and " +
+             "captures pasted into junos-config-report.html. Pre-shared keys and other secrets are " +
+             "dropped as the configuration is read and appear nowhere in this report.", "");
+    SECTIONS.forEach(function(sec){
+      var rows = sec.rows();
+      out.push("## " + sec.title, "");
+      if(sec.key === "flow-match" && rows.length) out.push(flowMarkdownHead());
+      if(sec.key === "logging-destinations") out.push("Security log mode: " + (m.logging.sec.mode || "not set"), "");
+      out.push(rows.length ? mdTable(sec.cols(), rows) : "_Nothing in this paste._", "");
+    });
+    return out.join("\n");
+  }
+
+  function utf8(str){
+    var b = unescape(encodeURIComponent(str)), out = new Uint8Array(b.length);
+    for(var i=0;i<b.length;i++) out[i] = b.charCodeAt(i);
+    return out;
+  }
+  var CRC_TABLE = null;
+  function crc32(bytes){
+    var c, n, k, i, crc = 0xFFFFFFFF;
+    if(!CRC_TABLE){
+      CRC_TABLE = [];
+      for(n=0;n<256;n++){ c = n; for(k=0;k<8;k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); CRC_TABLE[n] = c >>> 0; }
+    }
+    for(i=0;i<bytes.length;i++) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+  function zipFiles(files){
+    var parts = [], central = [], offset = 0, now = new Date();
+    var time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+    var date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+    files.forEach(function(f){
+      var name = utf8(f.name), data = utf8(f.text), crc = crc32(data);
+      var h = new Uint8Array(30 + name.length), v = new DataView(h.buffer);
+      v.setUint32(0, 0x04034b50, true); v.setUint16(4, 20, true); v.setUint16(6, 0x0800, true);
+      v.setUint16(8, 0, true); v.setUint16(10, time, true); v.setUint16(12, date, true);
+      v.setUint32(14, crc, true); v.setUint32(18, data.length, true); v.setUint32(22, data.length, true);
+      v.setUint16(26, name.length, true); v.setUint16(28, 0, true); h.set(name, 30);
+      var c = new Uint8Array(46 + name.length), w = new DataView(c.buffer);
+      w.setUint32(0, 0x02014b50, true); w.setUint16(4, 20, true); w.setUint16(6, 20, true); w.setUint16(8, 0x0800, true);
+      w.setUint16(10, 0, true); w.setUint16(12, time, true); w.setUint16(14, date, true); w.setUint32(16, crc, true);
+      w.setUint32(20, data.length, true); w.setUint32(24, data.length, true); w.setUint16(28, name.length, true);
+      w.setUint32(42, offset, true); c.set(name, 46);
+      parts.push(h, data); central.push(c);
+      offset += h.length + data.length;
+    });
+    var cdSize = central.reduce(function(n, c){ return n + c.length; }, 0);
+    var e = new Uint8Array(22), ev = new DataView(e.buffer);
+    ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, files.length, true); ev.setUint16(10, files.length, true);
+    ev.setUint32(12, cdSize, true); ev.setUint32(16, offset, true);
+    var all = parts.concat(central, [e]), total = all.reduce(function(n, p){ return n + p.length; }, 0);
+    var out = new Uint8Array(total), at = 0;
+    all.forEach(function(p){ out.set(p, at); at += p.length; });
+    return out;
+  }
+
+  function exportEverything(){
+    return unfiltered(function(){
+      var files = [{ name:"report.md", text:fullReport() }], n = 0;
+      SECTIONS.forEach(function(sec){
+        var rows = sec.rows();
+        n++;
+        if(rows.length) files.push({ name:(n < 10 ? "0" : "") + n + "-" + sec.key + ".csv", text:csvOf(sec.cols(), rows) });
+      });
+      return files;
+    });
   }
 
   // URL.createObjectURL is not implemented in jsdom, hence the data-URI fallback.
+  // content is text, or bytes (a Uint8Array) for the zip.
   function download(name, content, type){
-    var url, revoke = false;
+    var url, revoke = false, bin = content instanceof Uint8Array, s, i;
     if(typeof URL !== "undefined" && URL.createObjectURL){
       url = URL.createObjectURL(new Blob([content], {type:type})); revoke = true;
+    } else if(bin){
+      for(s = "", i = 0; i < content.length; i += 0x8000) s += String.fromCharCode.apply(null, content.subarray(i, i + 0x8000));
+      url = "data:" + type + ";base64," + btoa(s);
     } else {
       url = "data:" + type + ";charset=utf-8," + encodeURIComponent(content);
     }
@@ -5394,6 +5668,10 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
     if(!state.built){ showMsg("Nothing to export", "Build the report first."); return; }
     download(exportName() + ".csv", toCSV(), "text/csv");
   });
+  $("allBtn").addEventListener("click", function(){
+    if(!state.built){ showMsg("Nothing to export", "Build the report first."); return; }
+    download(hostSlug() + "junos-report.zip", zipFiles(exportEverything()), "application/zip");
+  });
   $("mdBtn").addEventListener("click", function(e){
     if(!state.built){ showMsg("Nothing to copy", "Build the report first."); return; }
     copyText(toMarkdown(), e.currentTarget);
@@ -5427,6 +5705,7 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
   window.__zoneForAddress     = function(ip){ return zoneForAddress(ip, state.m); };
   window.__parseLogging       = function(t){ return parseConfig(t).logging; };
   window.__parseHitCount      = parseHitCount;
+  window.__exportEverything   = exportEverything;
 
   /* ============================ SAMPLE ============================ */
 

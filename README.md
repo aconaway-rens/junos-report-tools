@@ -151,8 +151,25 @@ Things it will tell you about, rather than making you notice:
 
 ## Exports
 
-Every view exports to CSV and copies as Markdown. The diagram downloads as a
-self-contained `.svg`.
+**Export everything (.zip)** downloads all of it, whatever the screen is filtered to:
+
+- `report.md`: the whole report in one Markdown file, every section in order. A section
+  the paste had nothing for says so.
+- one CSV per section that has content: device summary, every finding (worst first, with
+  the area and item it belongs to), interfaces, zones, routes, routing instances,
+  policies, address book, applications, IPsec VPNs, live IPsec and IKE SAs, logging
+  destinations, what each policy logs, hit counts, config groups, and the flow test.
+
+The zip is built in the page, so nothing is loaded or sent anywhere to make it. Key
+material never reaches it; secrets are dropped as the configuration is read.
+
+**CSV of this view** and **Copy Markdown of this view** export the table on screen, as
+filtered. The overview exports its findings. The diagram downloads as a self-contained
+`.svg`.
+
+CSVs carry a UTF-8 byte-order mark so Excel shows `→` and `·` correctly. Any cell
+Excel would run as a formula (`=`, `+`, `@`, or `-` other than a plain number) is
+written as text, because configuration descriptions are untrusted.
 
 ## Privacy
 
