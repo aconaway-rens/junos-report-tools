@@ -1,7 +1,7 @@
 {
-  "name": "network-report-tools",
+  "name": "junos-workbench",
   "private": true,
-  "description": "Test harness for the browser-based report tools. The tools themselves have no dependencies.",
+  "description": "Test harness for the Junos Workbench browser tool. The tools themselves have no dependencies.",
   "scripts": {
     "test": "node tests/run.js"
   },

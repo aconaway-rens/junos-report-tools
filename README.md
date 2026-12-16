@@ -1,6 +1,7 @@
-# Junos Config Report
+# Junos Workbench
 
-One HTML file that turns a Junos configuration into a readable report, in the browser,
+One HTML file, `junos-config-report.html`, that turns a Junos configuration into a readable
+report and builds new configuration from it, such as a route-based VPN, in the browser,
 with nothing uploaded anywhere.
 
 Open [`junos-config-report.html`](junos-config-report.html) from your filesystem — double
