@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Junos Config Report</title>
+<title>Junos Workbench</title>
 <style>
   :root{
     --ground:#131a21;
@@ -350,6 +350,7 @@
   .setout input.psk{font-family:var(--mono);font-size:12px;background:var(--panel-2);color:var(--out);border:1px dashed var(--out);border-radius:3px;padding:0 5px;min-width:180px}
   .setout input.psk.set{color:var(--ok);border-color:var(--ok);border-style:solid}
   .setout.pending{color:var(--ink-faint);white-space:pre-wrap}
+  #buildHandoff{min-height:420px;font-size:12px;background:var(--ground)}
 
   .hidden{display:none !important}
   .foot{margin-top:34px;font-size:12px;color:var(--ink-faint);line-height:1.6}
@@ -379,7 +380,7 @@
 <div class="wrap">
 
   <div class="masthead">
-    <h1>Junos Config Report</h1>
+    <h1>Junos Workbench</h1>
     <span class="spacer"></span>
     <span class="privacy">Runs entirely in this page. Nothing is uploaded.</span>
   </div>
@@ -636,7 +637,7 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
     carries them. Hit counts are policy lookups since the counters were last cleared, not sessions
     logged.
   </p>
-  <div class="ver">Version 1.4</div>
+  <div class="ver">Version 1.5</div>
 </div>
 
 <script>
@@ -4085,7 +4086,116 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
       .concat(res.remote.map(function(rn){ return "show route " + rn.cidr; }))
       .concat(pins.map(function(t){ return "show route " + t.peer + "   (expect " + t.isp.gw + " via " + t.isp.iface + ")"; }))
       .forEach(function(x){ L.push({ c:"#   " + x }); });
+
+    res.handoff = buildHandoff({ S:S, host:ctx.host, mode:mode, used:used, best:best, ecmp:ecmp, c:c, monitor:monitor,
+                                 localAs:localAs, remoteAs:String(f.remoteAs || "").trim(), lans:res.lans,
+                                 remote:res.remote, mssSet:!ctx.tcpMss && !noCfg });
     return res;
+  }
+
+  /* ---- what the far end needs ----
+     The same values the commands were built from, written for the person who runs the
+     remote end, who may not run Junos. Names are given in the generic IKE/IPsec terms
+     every vendor uses. The keys are never in it: they go to the far end separately.  */
+
+  var DH_NAMES = { group1:"MODP-768", group2:"MODP-1024", group5:"MODP-1536", group14:"MODP-2048",
+                   group15:"MODP-3072", group16:"MODP-4096", group19:"ECP-256", group20:"ECP-384",
+                   group21:"ECP-521", group24:"MODP-2048 with 256-bit subgroup" };
+  function dhText(g){ var n = String(g).replace(/^group/, ""); return "Group " + n + (DH_NAMES[g] ? " (" + DH_NAMES[g] + ")" : ""); }
+  function encText(e){
+    var m = String(e).match(/^aes-(\d+)-(cbc|gcm)$/);
+    if(!m) return e;
+    return "AES-" + m[1] + "-" + m[2].toUpperCase() + (m[2] === "gcm" ? " (16-byte ICV)" : "");
+  }
+  var IKE_AUTH = { "sha-384":"HMAC-SHA-384-192, PRF HMAC-SHA-384", "sha-256":"HMAC-SHA-256-128, PRF HMAC-SHA-256",
+                   "sha1":"HMAC-SHA1-96, PRF HMAC-SHA1" };
+  var IPS_AUTH = { "hmac-sha-256-128":"HMAC-SHA-256-128", "hmac-sha1-96":"HMAC-SHA1-96" };
+
+  function buildHandoff(o){
+    var rows = [], c = o.c, ikeGcm = /gcm/.test(c.ikeEnc), ipsGcm = /gcm/.test(c.ipsEnc);
+    function row(sec, k, v){ rows.push([sec, k, v]); }
+    function role(t){
+      if(o.ecmp && t.rank === o.best) return "active (shares traffic with the other rank-" + t.rank + " tunnel)";
+      return t.rank === o.best ? "primary" : "backup" + (t.rank - o.best > 1 ? " (rank " + t.rank + ")" : "");
+    }
+    var nets = function(l){ return l.map(function(x){ return x.prefix || x.cidr; }).join(", "); };
+
+    var G = "Overview";
+    row(G, "Connection", (o.host || "our side") + " <-> " + o.S);
+    row(G, "Type", "Route-based IPsec (tunnel interface on our side)");
+    row(G, "Tunnels", o.used.length + (o.used.length > 1 ? (o.ecmp ? ", active/active" : ", primary/backup") : ""));
+    row(G, "Routing", o.mode === "bgp" ? "eBGP over the tunnels, with BFD" : "static routes over the tunnels");
+
+    G = "Phase 1 (IKE)";
+    row(G, "IKE version", c.version === "v1-only" ? "IKEv1, main mode" : "IKEv2");
+    row(G, "Authentication", "Pre-shared key, one per tunnel - sent to you separately");
+    row(G, "Encryption", encText(c.ikeEnc));
+    row(G, "Integrity / PRF", ikeGcm ? "None (GCM) - confirm the PRF with us before configuring" : (IKE_AUTH[c.ikeAuth] || c.ikeAuth));
+    row(G, "DH group", dhText(c.dh));
+    row(G, "Lifetime", (parseInt(c.ikeLife, 10) || 28800) + " seconds");
+    row(G, "Dead peer detection", "on; we probe after 10 s idle and give up after 3 missed replies");
+
+    G = "Phase 2 (IPsec)";
+    row(G, "Protocol", "ESP, tunnel mode");
+    row(G, "Encryption", encText(c.ipsEnc));
+    row(G, "Integrity", ipsGcm ? "None (built into GCM)" : (IPS_AUTH[c.ipsAuth] || c.ipsAuth));
+    row(G, "PFS", c.pfs === "none" ? "None" : dhText(c.pfs));
+    row(G, "Lifetime", (parseInt(c.ipsLife, 10) || 3600) + " seconds, no kilobyte limit");
+    row(G, "Traffic selectors", "0.0.0.0/0 <-> 0.0.0.0/0 (any to any); routing decides what enters the tunnel");
+    row(G, "If you are policy-based", "local = your networks, remote = our networks, as listed under Networks; tell us and we will match them");
+
+    o.used.forEach(function(t, i){
+      G = "Tunnel " + (i + 1) + " - " + t.name;
+      row(G, "Role", role(t));
+      row(G, "Our public IP (your peer)", t.isp.addr + (isPrivateV4(t.isp.addr) ? " - private: we are behind NAT, public address to follow" : ""));
+      row(G, "Your public IP (our peer)", t.peer);
+      row(G, "Our IKE ID", "IPv4 address " + t.isp.addr);
+      row(G, "Your IKE ID we expect", "IPv4 address " + t.peer);
+      row(G, "Our tunnel interface", t.local);
+      row(G, "Your tunnel interface", t.remote + "/" + t.net.len);
+      row(G, "Who starts it", "we initiate as soon as it is configured, and accept your initiation");
+    });
+
+    G = "Networks";
+    row(G, "Behind us", nets(o.lans));
+    row(G, "Behind you", nets(o.remote) + " (what we route into the tunnels)");
+
+    G = "Routing";
+    if(o.mode === "bgp"){
+      row(G, "Our AS", o.localAs);
+      row(G, "Your AS", o.remoteAs);
+      o.used.forEach(function(t, i){
+        row(G, "Tunnel " + (i + 1) + " session", "your " + t.remote + " to our " + t.local.split("/")[0] + " (eBGP, single hop)");
+      });
+      row(G, "BFD", "1000 ms, multiplier 3");
+      row(G, "Hold time", "30 seconds");
+      row(G, "We advertise", nets(o.lans));
+      row(G, "We accept from you", nets(o.remote) + " and anything more specific; nothing else");
+      if(o.used.some(function(t){ return t.rank > o.best; })){
+        row(G, "Path preference", "we prefer the primary tunnel and prepend our AS on the backup; please prefer the primary too");
+      } else if(o.ecmp){
+        row(G, "Path preference", "equal; please enable multipath so both tunnels carry traffic");
+      }
+    } else {
+      row(G, "Static routes", o.ecmp ? "please route our networks into every tunnel at equal cost"
+                                     : "please route our networks into the primary tunnel, and into the backup at a higher metric");
+      if(o.monitor) row(G, "Tunnel monitoring", "we ping your tunnel interface address through each tunnel; it must answer ICMP echo");
+    }
+
+    G = "Other";
+    row(G, "Firewall", "allow UDP 500, UDP 4500 and ESP (IP 50) from our public IPs");
+    row(G, "TCP MSS", o.mssSet ? "we clamp to 1350 on our tunnels; please clamp the same or lower" : "we clamp on our side already; please clamp on yours too");
+
+    var lines = ["VPN parameters for " + o.S + (o.host ? " - from " + o.host : ""),
+                 "Please configure your side to match. The pre-shared keys will be sent separately."];
+    var last = "";
+    rows.forEach(function(r){
+      if(r[0] !== last){ lines.push("", "== " + r[0]); last = r[0]; }
+      var k = r[1] + ":";
+      while(k.length < 30) k += " ";
+      lines.push(k + " " + r[2]);
+    });
+    return { rows:rows, text:lines.join("\n") };
   }
 
   // The commands as text. psk maps each placeholder's key to what was typed over it;
@@ -5726,6 +5836,11 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
       '<span class="spacer"></span><span class="state idle" id="buildState"></span>' +
       '<button id="buildCopy" type="button">Copy commands</button></div>' +
       '<div class="notes hidden" id="buildNotes"></div><div id="buildOut"></div></div>';
+    html += '<div class="card"><div class="card-head"><label class="card-name" for="buildHandoff">For the remote side</label>' +
+      '<span class="spacer"></span><span class="eyebrow">send this to whoever runs the far end &middot; no keys in it</span>' +
+      '<button id="buildHandoffCopy" type="button">Copy</button></div>' +
+      '<div class="flow-paste"><textarea id="buildHandoff" spellcheck="false" aria-describedby="buildHandoffNote"></textarea>' +
+      '<div class="filenote" id="buildHandoffNote">Editable before you copy it. Changing the form above rewrites it.</div></div></div>';
 
     $("build").innerHTML = html;
     renderBuildOut(res);
@@ -5743,6 +5858,9 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
       out.textContent = msg;
       st.textContent = "incomplete"; st.className = "state idle";
       copy.disabled = true;
+      $("buildHandoff").value = "";
+      $("buildHandoff").placeholder = msg;
+      $("buildHandoffCopy").disabled = true;
     } else {
       out.className = "setout";
       out.innerHTML = res.lines.map(function(l){
@@ -5758,6 +5876,8 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
       var n = res.lines.filter(function(l){ return l.t || l.psk; }).length;
       st.textContent = plural(n, "line"); st.className = "state up";
       copy.disabled = false;
+      $("buildHandoff").value = res.handoff.text;
+      $("buildHandoffCopy").disabled = false;
     }
     renderBuildNotes(res);
   }
@@ -6075,6 +6195,15 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
     if(!res.ready) return "";
     return "```\n" + buildText(res.lines) + "\n```\n";
   }
+  var HANDOFF_COLS = ["Section","Field","Value"];
+  function handoffRows(){
+    var res = buildVpn(state.m, state.build);
+    return res.ready ? res.handoff.rows : [];
+  }
+  function handoffMarkdown(){
+    var res = buildVpn(state.m, state.build);
+    return res.ready ? "```\n" + res.handoff.text + "\n```\n" : "";
+  }
 
   var SECTIONS = [
     { key:"device",               title:"Device",                     cols:function(){ return ["Field","Value"]; }, rows:deviceRows },
@@ -6094,7 +6223,8 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
     { key:"hit-counts",           title:"Policy hit counts",          cols:function(){ return HIT_COLS; },     rows:hitRows },
     { key:"config-groups",        title:"Config groups",              cols:function(){ return GROUP_COLS; },   rows:groupRows },
     { key:"flow-match",           title:"Flow test",                  cols:function(){ return FLOW_COLS; },    rows:flowExportRows },
-    { key:"vpn-build",            title:"New VPN commands",           cols:function(){ return BUILD_COLS; },   rows:buildExportRows }
+    { key:"vpn-build",            title:"New VPN commands",           cols:function(){ return BUILD_COLS; },   rows:buildExportRows },
+    { key:"vpn-handoff",          title:"New VPN - for the remote side", cols:function(){ return HANDOFF_COLS; }, rows:handoffRows }
   ];
   function section(key){
     for(var i=0;i<SECTIONS.length;i++) if(SECTIONS[i].key === key) return SECTIONS[i];
@@ -6185,7 +6315,10 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
   }
 
   function toMarkdown(){
-    if(state.view === "build") return buildMarkdown() || mdTable(exportCols(), exportRows());
+    if(state.view === "build"){
+      var b = buildMarkdown();
+      return b ? "Our side:\n\n" + b + "\nFor the remote side:\n\n" + handoffMarkdown() : mdTable(exportCols(), exportRows());
+    }
     var lead = state.view === "flow" ? flowMarkdownHead() : (state.view === "logging" ? loggingMarkdownHead() : "");
     return lead + mdTable(exportCols(), exportRows());
   }
@@ -6196,9 +6329,9 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
 
   function fullReport(){
     var m = state.m, out = [];
-    out.push("# Junos Config Report" + (m.host ? " \u2014 " + m.host : ""), "");
+    out.push("# Junos Workbench report" + (m.host ? " \u2014 " + m.host : ""), "");
     out.push("Built " + new Date().toISOString().replace("T", " ").slice(0, 16) + " UTC from the configuration and " +
-             "captures pasted into junos-config-report.html. Pre-shared keys and other secrets are " +
+             "captures pasted into junos-workbench.html. Pre-shared keys and other secrets are " +
              "dropped as the configuration is read and appear nowhere in this report.", "");
     SECTIONS.forEach(function(sec){
       var rows = sec.rows();
@@ -6207,6 +6340,10 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
       if(sec.key === "logging-destinations") out.push("Security log mode: " + (m.logging.sec.mode || "not set"), "");
       if(sec.key === "vpn-build"){
         out.push(rows.length ? "Pre-shared keys are placeholders here.\n\n" + buildMarkdown() : "_Not filled in._", "");
+        return;
+      }
+      if(sec.key === "vpn-handoff"){
+        out.push(rows.length ? handoffMarkdown() : "_Not filled in._", "");
         return;
       }
       out.push(rows.length ? mdTable(sec.cols(), rows) : "_Nothing in this paste._", "");
@@ -6609,7 +6746,7 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
   });
   $("allBtn").addEventListener("click", function(){
     if(!state.built){ showMsg("Nothing to export", "Build the report first."); return; }
-    download(hostSlug() + "junos-report.zip", zipFiles(exportEverything()), "application/zip");
+    download(hostSlug() + "junos-workbench.zip", zipFiles(exportEverything()), "application/zip");
   });
   $("mdBtn").addEventListener("click", function(e){
     if(!state.built){ showMsg("Nothing to copy", "Build the report first."); return; }
@@ -6624,9 +6761,11 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
   $("build").addEventListener("input",  onBuildInput);
   $("build").addEventListener("change", onBuildInput);
   $("build").addEventListener("click", function(e){
-    if(!e.target || e.target.id !== "buildCopy") return;
+    if(!e.target) return;
     var res = state.buildRes;
-    if(res && res.ready) copyText(buildText(res.lines, state.buildPsk) + "\n", e.target);
+    if(!res || !res.ready) return;
+    if(e.target.id === "buildCopy") copyText(buildText(res.lines, state.buildPsk) + "\n", e.target);
+    if(e.target.id === "buildHandoffCopy") copyText($("buildHandoff").value + "\n", e.target);
   });
 
   $("flowCopy").addEventListener("click", function(e){

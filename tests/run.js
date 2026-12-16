@@ -1,5 +1,5 @@
 /*
- * Test harness for junos-config-report.html.
+ * Test harness for junos-workbench.html.
  *
  *   npm install
  *   npm test          (or: node tests/run.js)
@@ -238,10 +238,10 @@ security {
     zones { security-zone vpn { interfaces { st0.0; } } }
 }`;
 
-/* ============================================== junos-config-report.html === */
+/* ============================================== junos-workbench.html === */
 
-describe("junos-config-report / flattener", () => {
-  const t = load("junos-config-report.html");
+describe("junos-workbench / flattener", () => {
+  const t = load("junos-workbench.html");
   const W = t.window;
 
   it("reads brace form and set form onto the same paths", () => {
@@ -300,8 +300,8 @@ describe("junos-config-report / flattener", () => {
   });
 });
 
-describe("junos-config-report / addressing", () => {
-  const t = load("junos-config-report.html");
+describe("junos-workbench / addressing", () => {
+  const t = load("junos-workbench.html");
   const W = t.window;
 
   it("masks IPv4 host bits off to the network", () => {
@@ -324,8 +324,8 @@ describe("junos-config-report / addressing", () => {
   });
 });
 
-describe("junos-config-report / config-derived routes", () => {
-  const t = load("junos-config-report.html");
+describe("junos-workbench / config-derived routes", () => {
+  const t = load("junos-workbench.html");
   const m = t.window.__parseConfig(IFACES + STATICS + BRACE_ZONES);
 
   const byPrefix = {};
@@ -371,8 +371,8 @@ describe("junos-config-report / config-derived routes", () => {
   });
 });
 
-describe("junos-config-report / routing instances", () => {
-  const t = load("junos-config-report.html");
+describe("junos-workbench / routing instances", () => {
+  const t = load("junos-workbench.html");
   const m = t.window.__parseConfig(`
 interfaces { reth2 { unit 0 { family inet { address 198.51.100.2/30; } } } }
 routing-instances {
@@ -398,8 +398,8 @@ security { zones { security-zone edge { interfaces { reth2.0; } } } }`);
   });
 });
 
-describe("junos-config-report / zones", () => {
-  const t = load("junos-config-report.html");
+describe("junos-workbench / zones", () => {
+  const t = load("junos-workbench.html");
   const W = t.window;
 
   it("reads interfaces from either config form", () => {
@@ -428,8 +428,8 @@ set security zones security-zone b interfaces reth0.0`);
   });
 });
 
-describe("junos-config-report / policies", () => {
-  const t = load("junos-config-report.html");
+describe("junos-workbench / policies", () => {
+  const t = load("junos-workbench.html");
   const W = t.window;
   const CFG = `
 security {
@@ -493,7 +493,7 @@ security {
   });
 
   it("resolves address sets recursively and flags an undefined name", () => {
-    const html = renderPolicies(load("junos-config-report.html"), CFG);
+    const html = renderPolicies(load("junos-workbench.html"), CFG);
     includes(html, "inner");
     includes(html, "192.0.2.10/32", "a set member should resolve to its prefix");
     includes(html, "not in the address book", "ghost-name is undefined and must say so");
@@ -507,8 +507,8 @@ function renderPolicies(t, cfg){
   return t.$("table").innerHTML;
 }
 
-describe("junos-config-report / address book", () => {
-  const t = load("junos-config-report.html");
+describe("junos-workbench / address book", () => {
+  const t = load("junos-workbench.html");
   const W = t.window;
 
   it("reads the global book, nested sets and range addresses", () => {
@@ -539,8 +539,8 @@ set security address-book branch attach zone vpn`);
   });
 });
 
-describe("junos-config-report / ipsec", () => {
-  const t = load("junos-config-report.html");
+describe("junos-workbench / ipsec", () => {
+  const t = load("junos-workbench.html");
   const W = t.window;
   const CFG = `
 security {
@@ -591,7 +591,7 @@ security {
   it("never captures or renders pre-shared key material", () => {
     ok(m.vpns[0].ikePol.hasPsk, "the presence of a key should still be reported");
     excludes(JSON.stringify(m), "SUPERSECRETKEYMATERIAL", "key material must never reach the model");
-    const t2 = load("junos-config-report.html");
+    const t2 = load("junos-workbench.html");
     t2.$("raw").value = CFG;
     t2.$("parseBtn").click();
     t2.$("viewVpn").click();
@@ -600,8 +600,8 @@ security {
   });
 });
 
-describe("junos-config-report / operational output alongside the config", () => {
-  const t = load("junos-config-report.html");
+describe("junos-workbench / operational output alongside the config", () => {
+  const t = load("junos-workbench.html");
   const W = t.window;
 
   it("still parses show route output", () => {
@@ -646,8 +646,8 @@ describe("junos-config-report / operational output alongside the config", () => 
   });
 });
 
-describe("junos-config-report / weak algorithm naming", () => {
-  const t = load("junos-config-report.html");
+describe("junos-workbench / weak algorithm naming", () => {
+  const t = load("junos-workbench.html");
   const W = t.window;
 
   // The config and the operational output name the same algorithm differently, and
@@ -672,8 +672,8 @@ describe("junos-config-report / weak algorithm naming", () => {
   });
 });
 
-describe("junos-config-report / ike security-associations", () => {
-  const t = load("junos-config-report.html");
+describe("junos-workbench / ike security-associations", () => {
+  const t = load("junos-workbench.html");
   const W = t.window;
 
   it("reads the detail form", () => {
@@ -759,7 +759,7 @@ describe("junos-config-report / ike security-associations", () => {
   });
 });
 
-describe("junos-config-report / one box", () => {
+describe("junos-workbench / one box", () => {
   // What an engineer actually pastes: the config and every show command, one box.
   const CFG = IFACES + STATICS + BRACE_ZONES;
   const WHOLE = [
@@ -780,7 +780,7 @@ describe("junos-config-report / one box", () => {
   }
 
   it("picks every capture out of the one box", () => {
-    const m = load("junos-config-report.html").window.__parseConfig(WHOLE);
+    const m = load("junos-workbench.html").window.__parseConfig(WHOLE);
     eq(m.opRouteCount, 3);
     eq(m.sas.length, 1);
     eq(m.ikes.length, 2);
@@ -788,13 +788,13 @@ describe("junos-config-report / one box", () => {
   });
 
   it("reads the same model whatever order the captures come in", () => {
-    const W = load("junos-config-report.html").window;
+    const W = load("junos-workbench.html").window;
     const shuffled = [OPER_IKE, CFG, OPER_SA, OPER_ROUTES].join("\n");
     eq(shape(W.__parseConfig(shuffled)), shape(W.__parseConfig(WHOLE)));
   });
 
   it("counts a capture once when it is pasted twice", () => {
-    const W = load("junos-config-report.html").window;
+    const W = load("junos-workbench.html").window;
     const m = W.__parseConfig(WHOLE + "\nuser@srx> show route\n" + OPER_ROUTES +
                               "\nuser@srx> show security ipsec security-associations detail\n" + OPER_SA +
                               "\nuser@srx> show security ike security-associations detail\n" + OPER_IKE);
@@ -805,7 +805,7 @@ describe("junos-config-report / one box", () => {
   });
 
   it("does not let one command's node banner tag the next command's output", () => {
-    const W = load("junos-config-report.html").window;
+    const W = load("junos-workbench.html").window;
     const m = W.__parseConfig("node0:\n" + OPER_IKE + "\nuser@srx> show route\n" + OPER_ROUTES);
     eq(m.ikes[0].node, "node0");
     ok(m.routes.filter(r => r.src !== "config").every(r => r.node === ""), "routes came after a prompt, not under node0");
@@ -820,7 +820,7 @@ describe("junos-config-report / one box", () => {
                  ike:["show security ike security-associations detail", OPER_IKE], stray:["show route extensive", STRAY] };
 
   it("reads the configuration the same whatever is pasted around it", () => {
-    const W = load("junos-config-report.html").window;
+    const W = load("junos-workbench.html").window;
     const flatOf = t => W.__parseConfig(t).flat.map(r => JSON.stringify([r.p.join(" "), r.inactive, r.node, r.grp]));
     const SETFORM = W.__flatten(CFG).map(r => "set " + r.p.join(" ")).join("\n");
     const fails = [];
@@ -844,53 +844,53 @@ describe("junos-config-report / one box", () => {
   });
 
   it("recovers a brace config after a capture leaves a brace open", () => {
-    const W = load("junos-config-report.html").window;
+    const W = load("junos-workbench.html").window;
     const m = W.__parseConfig("  AS path: 64512 {64513 64514\n" + CFG);
     eq(m.ifx.order.length, W.__parseConfig(CFG).ifx.order.length);
     eq(m.zones.length, W.__parseConfig(CFG).zones.length);
   });
 
   it("does not let a stray [ in a capture swallow the configuration after it", () => {
-    const W = load("junos-config-report.html").window;
+    const W = load("junos-workbench.html").window;
     const m = W.__parseConfig("  Local Identity: ipv4_subnet(any:0,[0..7]=10.1.0.0/24\n" + CFG);
     eq(m.flat.length, W.__parseConfig(CFG).flat.length);
   });
 
   it("keeps operational output out of the configuration when prompts mark it", () => {
-    const W = load("junos-config-report.html").window;
+    const W = load("junos-workbench.html").window;
     eq(W.__parseConfig(WHOLE).stmtCount, W.__parseConfig(CFG).stmtCount);
   });
 
   it("reads configuration pasted straight after a capture with no prompt of its own", () => {
-    const W = load("junos-config-report.html").window;
+    const W = load("junos-workbench.html").window;
     const m = W.__parseConfig("user@srx> show route\n" + OPER_ROUTES + "\n" + CFG);
     eq(m.zones.length, W.__parseConfig(CFG).zones.length);
     eq(m.opRouteCount, 3);
   });
 
   it("does not tag the configuration with a node from a capture's banner", () => {
-    const W = load("junos-config-report.html").window;
+    const W = load("junos-workbench.html").window;
     const m = W.__parseConfig("node0:\n-----\n" + OPER_IKE + "\n" + CFG);
     ok(m.flat.every(r => r.node === ""));
     ok(m.zones.every(z => z.node === ""));
   });
 
   it("counts a repeat once even when a banner with no prompt tagged one copy", () => {
-    const W = load("junos-config-report.html").window;
+    const W = load("junos-workbench.html").window;
     const m = W.__parseConfig(CFG + "\n" + OPER_ROUTES + "\nnode0:\n-----\n" + OPER_SA + "\n" + OPER_ROUTES);
     eq(m.opRouteCount, 3);
     eq(m.opDuplicates.routes, 3);
   });
 
   it("still keeps the same route from two cluster nodes as two", () => {
-    const W = load("junos-config-report.html").window;
+    const W = load("junos-workbench.html").window;
     const m = W.__parseConfig("node0:\n-----\n" + OPER_ROUTES + "\nnode1:\n-----\n" + OPER_ROUTES);
     eq(m.opRouteCount, 6);
     eq(m.opDuplicates.routes, 0);
   });
 
   it("keeps captures that only look alike", () => {
-    const W = load("junos-config-report.html").window;
+    const W = load("junos-workbench.html").window;
     const other = `
 inet.3: 1 destinations, 1 routes (1 active, 0 holddown, 0 hidden)
 + = Active Route, - = Last Active, * = Both
@@ -905,7 +905,7 @@ inet.3: 1 destinations, 1 routes (1 active, 0 holddown, 0 hidden)
   });
 
   it("reports the repeat as a finding rather than silently dropping it", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = WHOLE + "\nuser@srx> show route\n" + OPER_ROUTES;
     t.$("parseBtn").click();
     t.$("viewOverview").click();
@@ -913,7 +913,7 @@ inet.3: 1 destinations, 1 routes (1 active, 0 holddown, 0 hidden)
   });
 
   it("ticks off each optional command it found, and only those", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = CFG + "\n" + OPER_ROUTES + "\n" + OPER_IKE;
     t.$("parseBtn").click();
     eq(tick(t, "ckRoutes"), { on:true,  mark:"✓", found:"3 routes" });
@@ -923,7 +923,7 @@ inet.3: 1 destinations, 1 routes (1 active, 0 holddown, 0 hidden)
   });
 
   it("ticks nothing before a parse, or for a config with no captures", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     eq(tick(t, "ckRoutes"), { on:false, mark:"", found:"" });
     t.$("raw").value = CFG;
     t.$("parseBtn").click();
@@ -931,14 +931,14 @@ inet.3: 1 destinations, 1 routes (1 active, 0 holddown, 0 hidden)
   });
 
   it("does not tick a capture that is there but unreadable", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = CFG + "\nuser@srx> show security ike security-associations detail\nerror: syntax error\n";
     t.$("parseBtn").click();
     eq(tick(t, "ckIKE").found, "not in the paste");
   });
 
   it("ticks every command from the sample, which is all one box", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("sampleBtn").click();
     eq(t.errors, []);
     ["ckRoutes","ckSAs","ckIKE","ckHits"].forEach(id => ok(tick(t, id).on, id));
@@ -948,7 +948,7 @@ inet.3: 1 destinations, 1 routes (1 active, 0 holddown, 0 hidden)
   });
 
   it("copies a command", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     let copied = "";
     Object.defineProperty(t.window.navigator, "clipboard", { configurable:true,
       value:{ writeText: s => { copied = s; return Promise.resolve(); } } });
@@ -957,7 +957,7 @@ inet.3: 1 destinations, 1 routes (1 active, 0 holddown, 0 hidden)
   });
 
   it("clears the ticks", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("sampleBtn").click();
     t.$("clearBtn").click();
     eq(t.$("raw").value, "");
@@ -965,7 +965,7 @@ inet.3: 1 destinations, 1 routes (1 active, 0 holddown, 0 hidden)
   });
 
   it("builds a report from captures alone, with no configuration at all", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = OPER_IKE;
     t.$("parseBtn").click();
     ok(!t.$("msg").classList.contains("on"), "live state on its own is still a report");
@@ -975,7 +975,7 @@ inet.3: 1 destinations, 1 routes (1 active, 0 holddown, 0 hidden)
   });
 
   itAsync("adds several opened files to the box, and appends to what is there", async () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = CFG;
     const input = t.$("fileInput");
     Object.defineProperty(input, "files", { configurable:true, value:[
@@ -992,7 +992,7 @@ inet.3: 1 destinations, 1 routes (1 active, 0 holddown, 0 hidden)
   });
 });
 
-describe("junos-config-report / rekey bar", () => {
+describe("junos-workbench / rekey bar", () => {
   const LIFE_CFG = `
 security {
     ike {
@@ -1019,7 +1019,7 @@ security {
   }
 
   it("draws a lifetime bar on each half-tunnel", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = LIFE_CFG;
     t.$("raw").value += "\n" + OPER_SA;
     t.$("parseBtn").click();
@@ -1031,7 +1031,7 @@ security {
   });
 
   it("scales the bar against the lifetime the VPN is configured to rekey at", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = LIFE_CFG;
     t.$("raw").value += "\n" + OPER_SA;
     t.$("raw").value += "\n" + OPER_IKE.replace(/Gateway Name: gw-branch/, "Gateway Name: gw");
@@ -1051,7 +1051,7 @@ security {
   });
 
   it("falls back to the longest lifetime in the capture when none is configured", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value += "\n" + OPER_SA;          // no configuration at all
     t.$("parseBtn").click();
     const out = lanes(t).filter(x => /outbound/.test(x.dir))[0];
@@ -1060,7 +1060,7 @@ security {
   });
 
   it("does not draw a bar for a phase 1 that reports no lifetime", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value += "\n" + OPER_IKE;
     t.$("parseBtn").click();
     const withBar = lanes(t).filter(x => /^IKE/.test(x.dir));
@@ -1068,8 +1068,8 @@ security {
   });
 });
 
-describe("junos-config-report / DOM", () => {
-  const t = load("junos-config-report.html");
+describe("junos-workbench / DOM", () => {
+  const t = load("junos-workbench.html");
   const { $, doc } = t;
 
   it("loads the sample with no page errors", () => {
@@ -1174,7 +1174,7 @@ describe("junos-config-report / DOM", () => {
   });
 
   it("names downloads after the host and keeps the name filesystem-safe", () => {
-    const t2 = load("junos-config-report.html");
+    const t2 = load("junos-workbench.html");
     t2.$("raw").value = `system { host-name "edge srx/01"; }\ninterfaces { reth0 { unit 0 { family inet { address 10.0.0.1/24; } } } }`;
     t2.$("parseBtn").click();
     const names = [];
@@ -1272,7 +1272,7 @@ const MP_PROMPT = "admin@fw1> " + MP_CMD;
 // Parse a config, open the Flow view and fill the form. Zones are left for the route
 // lookup unless given.
 function flowPage(cfg, form, extra){
-  const t = load("junos-config-report.html");
+  const t = load("junos-workbench.html");
   t.$("raw").value = cfg;
   if(extra && extra.sas) t.$("raw").value += "\n" + extra.sas;
   t.$("parseBtn").click();
@@ -1301,8 +1301,8 @@ function hasNote(t, level, re){
      `expected a ${level} note matching ${re}, got: ${JSON.stringify(ns)}`);
 }
 
-describe("junos-config-report / match-policies parser", () => {
-  const t = load("junos-config-report.html");
+describe("junos-workbench / match-policies parser", () => {
+  const t = load("junos-workbench.html");
   const P = t.window.__parseMatchPolicies;
   const text = [MP_PROMPT + " result-count 2 | no-more", "node0:", "-----",
     mpBlock({ name:"allow-web", index:4, seq:1,
@@ -1381,8 +1381,8 @@ describe("junos-config-report / match-policies parser", () => {
   });
 });
 
-describe("junos-config-report / match-policies command", () => {
-  const t = load("junos-config-report.html");
+describe("junos-workbench / match-policies command", () => {
+  const t = load("junos-workbench.html");
   const B = t.window.__buildMatchCommand;
   const full = { from:"trust", to:"untrust", src:"10.1.0.25", dst:"192.0.2.80", sport:"1024", dport:"443", proto:"tcp" };
 
@@ -1440,7 +1440,7 @@ describe("junos-config-report / match-policies command", () => {
   });
 });
 
-describe("junos-config-report / flow zone lookup", () => {
+describe("junos-workbench / flow zone lookup", () => {
   const t = flowPage(FLOW_CFG, {});
   const Z = t.window.__zoneForAddress;
 
@@ -1474,9 +1474,9 @@ describe("junos-config-report / flow zone lookup", () => {
   });
 });
 
-describe("junos-config-report / flow view", () => {
+describe("junos-workbench / flow view", () => {
   it("builds the sample question and reads the sample answer", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("sampleBtn").click();
     t.$("viewFlow").click();
     eq(t.errors, []);
@@ -1496,7 +1496,7 @@ describe("junos-config-report / flow view", () => {
   });
 
   it("marks which listed entry the flow fell inside", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("sampleBtn").click();
     t.$("viewFlow").click();
     const chips = [...t.$("flowReport").querySelectorAll(".pchip")];
@@ -1641,7 +1641,7 @@ describe("junos-config-report / flow view", () => {
   });
 
   it("exports the answer as CSV and Markdown", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("sampleBtn").click();
     t.$("viewFlow").click();
     const got = [];
@@ -1676,7 +1676,7 @@ describe("junos-config-report / flow view", () => {
   });
 
   it("clears the form and the answer", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("sampleBtn").click();
     t.$("viewFlow").click();
     t.$("clearBtn").click();
@@ -1690,9 +1690,9 @@ describe("junos-config-report / flow view", () => {
   });
 });
 
-describe("junos-config-report / failure messages", () => {
+describe("junos-workbench / failure messages", () => {
   it("says what it saw when the paste is not a config", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = "the quick brown fox\njumped over the lazy dog";
     t.$("parseBtn").click();
     ok(t.$("msg").classList.contains("on"));
@@ -1702,7 +1702,7 @@ describe("junos-config-report / failure messages", () => {
   });
 
   it("names the top-level hierarchies it did find", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = `snmp { community public { authorization read-only; } }`;
     t.$("parseBtn").click();
     includes(t.text("msgBody"), "snmp");
@@ -1710,7 +1710,7 @@ describe("junos-config-report / failure messages", () => {
   });
 
   it("recognises a subtree pasted without its path and says how to fix it", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = `
 from-zone trust to-zone untrust {
     policy allow-web {
@@ -1725,7 +1725,7 @@ from-zone trust to-zone untrust {
   });
 
   it("prompts for the config when only show route output is pasted", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = OPER_ROUTES;
     t.$("parseBtn").click();
     ok(!t.$("msg").classList.contains("on"), "routes alone are still a usable report");
@@ -1854,8 +1854,8 @@ function noLogNote(m, re){
   ok(!ns.some(n => re.test(n.text)), `did not expect a note matching ${re}, got: ${JSON.stringify(ns.map(n => n.text))}`);
 }
 
-describe("junos-config-report / logging parser", () => {
-  const W = load("junos-config-report.html").window;
+describe("junos-workbench / logging parser", () => {
+  const W = load("junos-workbench.html").window;
 
   it("reads streams and syslog destinations the same from brace and set form", () => {
     const a = W.__parseLogging(LOG_BRACE), b = W.__parseLogging(LOG_SET);
@@ -2047,12 +2047,12 @@ function exportZip(t){
   return { name: got[0].name, files: unzipStored(Buffer.from(got[0].href.split(",")[1], "base64")) };
 }
 
-describe("junos-config-report / export", () => {
+describe("junos-workbench / export", () => {
   it("exports everything as a zip: a full report and one CSV per section", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("sampleBtn").click();
     const z = exportZip(t);
-    eq(z.name, "edge-srx-01-junos-report.zip");
+    eq(z.name, "edge-srx-01-junos-workbench.zip");
     const names = Object.keys(z.files);
     eq(names[0], "report.md");
     ["device","findings","interfaces","zones","routes","routing-instances","policies","address-book",
@@ -2062,10 +2062,10 @@ describe("junos-config-report / export", () => {
   });
 
   it("puts every section in the report, saying so where the paste had none", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("sampleBtn").click();
     const md = exportZip(t).files["report.md"];
-    ["# Junos Config Report — edge-srx-01", "## Device", "## Findings", "## Interfaces", "## Zones", "## Routes",
+    ["# Junos Workbench report — edge-srx-01", "## Device", "## Findings", "## Interfaces", "## Zones", "## Routes",
      "## Routing instances", "## Security policies", "## Address book", "## Applications", "## IPsec VPNs",
      "## Live IPsec SAs", "## Live IKE SAs", "## Logging destinations", "## What each policy logs",
      "## Policy hit counts", "## Config groups", "## Flow test"].forEach(h => includes(md, h));
@@ -2076,7 +2076,7 @@ describe("junos-config-report / export", () => {
   });
 
   it("exports everything whatever the screen is filtered to", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("sampleBtn").click();
     const full = exportZip(t).files;
     t.$("filter").value = "nothing-matches-this";
@@ -2092,7 +2092,7 @@ describe("junos-config-report / export", () => {
   });
 
   it("leaves out a section's CSV when there is nothing in it", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = IFACES + BRACE_ZONES;
     t.$("parseBtn").click();
     const names = Object.keys(exportZip(t).files);
@@ -2101,7 +2101,7 @@ describe("junos-config-report / export", () => {
   });
 
   it("carries no key material into any exported file", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = IFACES + BRACE_ZONES + `
 set security ike policy p pre-shared-key ascii-text "$9$abcdefSECRETghij"
 set system root-authentication encrypted-password "$6$saltSECRETsalt$hash"
@@ -2118,7 +2118,7 @@ set security ike gateway gw address 198.51.100.77`;
   });
 
   it("writes CSVs Excel reads as UTF-8 and never as formulas", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = IFACES + `
 set interfaces reth1 unit 0 description "=HYPERLINK(""http://x"",""y"")"
 set interfaces reth0 unit 100 description "@SUM(1)"
@@ -2138,7 +2138,7 @@ set interfaces reth0 unit 0 description "-2+3+cmd|' /C calc'!A0"`;
   });
 
   it("exports the overview as its findings and the zones view as its zones", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("sampleBtn").click();
     const got = [];
     t.window.HTMLAnchorElement.prototype.click = function(){ got.push({ name:this.download, href:this.href }); };
@@ -2154,14 +2154,14 @@ set interfaces reth0 unit 0 description "-2+3+cmd|' /C calc'!A0"`;
   });
 
   it("refuses to export before anything is built", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("allBtn").click();
     ok(t.$("msg").classList.contains("on"));
     includes(t.text("msgTitle"), "Nothing to export");
   });
 });
 
-describe("junos-config-report / one-shot commands and files", () => {
+describe("junos-workbench / one-shot commands and files", () => {
   const P = "user@srx> ";
   const SESSION = [
     P + "set cli screen-length 0", "Screen length set to 0",
@@ -2177,7 +2177,7 @@ describe("junos-config-report / one-shot commands and files", () => {
                         sas: m.sas.length, ikes: m.ikes.length, hits: m.hitRows.length });
 
   it("lists every command once, paging and wrapping off first", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     const lines = t.text("allCmds").split("\n");
     eq(lines.slice(0, 3), ["set cli screen-length 0", "set cli screen-width 1024", "show configuration | display inheritance"]);
     eq(lines.slice(3), Array.from(t.doc.querySelectorAll(".ck[data-cmd]")).map(e => e.getAttribute("data-cmd")),
@@ -2185,7 +2185,7 @@ describe("junos-config-report / one-shot commands and files", () => {
   });
 
   it("copies the whole block", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     let copied = "";
     Object.defineProperty(t.window.navigator, "clipboard", { configurable:true,
       value:{ writeText: s => { copied = s; return Promise.resolve(); } } });
@@ -2194,14 +2194,14 @@ describe("junos-config-report / one-shot commands and files", () => {
   });
 
   it("reads what the one-shot block prints as if each capture were pasted on its own", () => {
-    const W = load("junos-config-report.html").window;
+    const W = load("junos-workbench.html").window;
     const m = W.__parseConfig(SESSION);
     eq(shape(m), shape(W.__parseConfig([IFACES + STATICS + BRACE_ZONES, OPER_ROUTES, OPER_SA, OPER_IKE, HITS].join("\n"))));
     eq(m.stmtCount, W.__parseConfig(IFACES + STATICS + BRACE_ZONES).stmtCount, "the set cli echoes are not config");
   });
 
   it("reads a saved terminal log the same as a clean paste", () => {
-    const W = load("junos-config-report.html").window;
+    const W = load("junos-workbench.html").window;
     const want = shape(W.__parseConfig(SESSION));
     const lines = SESSION.split("\n");
     const logs = {
@@ -2217,7 +2217,7 @@ describe("junos-config-report / one-shot commands and files", () => {
   });
 
   itAsync("reads an opened session log, artefacts and all, like a paste", async () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     const input = t.$("fileInput");
     const log = "﻿" + SESSION.replace(/\n/g, "\r\n").replace(/\r\n/g, (m, i) => i % 3 ? m : "\x1b[K" + m);
     Object.defineProperty(input, "files", { configurable:true, value:[ new t.window.File([log], "session.log") ] });
@@ -2230,7 +2230,7 @@ describe("junos-config-report / one-shot commands and files", () => {
   });
 
   itAsync("adds a dropped file to what is already in the box", async () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = IFACES + STATICS + BRACE_ZONES;
     const ev = new t.window.Event("drop", { bubbles:true, cancelable:true });
     Object.defineProperty(ev, "dataTransfer", { value:{ files:[ new t.window.File([P + "show route\n" + OPER_ROUTES], "route.txt") ] } });
@@ -2242,7 +2242,7 @@ describe("junos-config-report / one-shot commands and files", () => {
   });
 
   itAsync("parses all of a file too large to edit, and says so", async () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     const filler = Array(90000).fill("## " + "x".repeat(44)).join("\n");      // ~4.2 MB of comment lines
     const big = IFACES + STATICS + BRACE_ZONES + "\n" + filler + "\n" + P + "show route\n" + OPER_ROUTES;
     ok(big.length > 4000000);
@@ -2257,8 +2257,8 @@ describe("junos-config-report / one-shot commands and files", () => {
   });
 });
 
-describe("junos-config-report / config groups", () => {
-  const W = load("junos-config-report.html").window;
+describe("junos-workbench / config groups", () => {
+  const W = load("junos-workbench.html").window;
   const LOG_GROUP = `
 set groups LOG security policies from-zone <*> to-zone <*> policy <*> then log session-close`;
   const row = (m, name) => m.logging.rows.find(r => r.p.name === name);
@@ -2393,7 +2393,7 @@ set security policies from-zone trust to-zone untrust policy allow-web then log 
   }
 
   it("shows in the Policies view whether each policy logs, inherited flags included", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = IFACES + LOG_POLICIES + `
 set groups G security policies from-zone <*> to-zone <*> policy <allow-*> then log session-close
 set apply-groups G`;
@@ -2418,7 +2418,7 @@ set apply-groups G`;
   });
 
   it("does not show logging from a group that is not applied", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = IFACES + LOG_POLICIES + LOG_GROUP;
     t.$("parseBtn").click();
     t.$("viewPolicies").click();
@@ -2426,7 +2426,7 @@ set apply-groups G`;
   });
 
   it("calls out a deny that records nothing", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = IFACES + LOG_POLICIES;
     t.$("parseBtn").click();
     t.$("viewPolicies").click();
@@ -2438,7 +2438,7 @@ set apply-groups G`;
   });
 
   it("says not logged when a policy logs nothing", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = IFACES + `
 set security policies from-zone trust to-zone untrust policy quiet match source-address any
 set security policies from-zone trust to-zone untrust policy quiet match destination-address any
@@ -2450,7 +2450,7 @@ set security policies from-zone trust to-zone untrust policy quiet then permit`;
   });
 
   it("filters policies by what they log and by the group it came from", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = IFACES + LOG_POLICIES + `
 set groups G security policies from-zone <*> to-zone <*> policy <allow-web> then log session-close
 set apply-groups G`;
@@ -2463,7 +2463,7 @@ set apply-groups G`;
   });
 
   it("exports the logging column", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = IFACES + LOG_POLICIES + LOG_GROUP + "\nset apply-groups LOG";
     t.$("parseBtn").click();
     t.$("viewPolicies").click();
@@ -2482,7 +2482,7 @@ set apply-groups G`;
   });
 
   it("shows the group beside the log flag in the logging view", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = IFACES + LOG_POLICIES + LOG_GROUP + "\nset apply-groups LOG";
     t.$("parseBtn").click();
     t.$("viewLogging").click();
@@ -2494,8 +2494,8 @@ set apply-groups G`;
   });
 });
 
-describe("junos-config-report / policy hit counts", () => {
-  const W = load("junos-config-report.html").window;
+describe("junos-workbench / policy hit counts", () => {
+  const W = load("junos-workbench.html").window;
 
   it("parses the hit-count table", () => {
     const h = W.__parseHitCount(HITS);
@@ -2537,9 +2537,9 @@ describe("junos-config-report / policy hit counts", () => {
   });
 });
 
-describe("junos-config-report / logging DOM", () => {
+describe("junos-workbench / logging DOM", () => {
   it("renders the logging view from the sample", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("sampleBtn").click();
     t.$("viewLogging").click();
     eq(t.errors, []);
@@ -2558,7 +2558,7 @@ describe("junos-config-report / logging DOM", () => {
   });
 
   it("puts logging on the overview and goes there on click", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("sampleBtn").click();
     includes(t.text("ov"), "Security log mode");
     t.doc.querySelector('.ov-card[data-view="logging"]').click();
@@ -2566,7 +2566,7 @@ describe("junos-config-report / logging DOM", () => {
   });
 
   it("filters destinations and policies together", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("sampleBtn").click();
     t.$("viewLogging").click();
     t.$("filter").value = "deny-all";
@@ -2578,7 +2578,7 @@ describe("junos-config-report / logging DOM", () => {
   });
 
   it("narrows to problems", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("sampleBtn").click();
     t.$("viewLogging").click();
     t.$("problemsOnly").click();
@@ -2587,7 +2587,7 @@ describe("junos-config-report / logging DOM", () => {
   });
 
   it("exports the logging view", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("sampleBtn").click();
     t.$("viewLogging").click();
     const got = [];
@@ -2609,7 +2609,7 @@ describe("junos-config-report / logging DOM", () => {
   });
 
   it("builds a report from logging config alone", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = LOG_SET;
     t.$("parseBtn").click();
     ok(!t.$("msg").classList.contains("on"), "logging config on its own is still a report");
@@ -2619,7 +2619,7 @@ describe("junos-config-report / logging DOM", () => {
 
 
   it("escapes names taken from the paste", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("raw").value = `set security log stream "<img src=x onerror=alert(1)>" host 10.1.0.50`;
     t.$("parseBtn").click();
     t.$("viewLogging").click();
@@ -2734,7 +2734,7 @@ set security ike gateway gw-old external-interface reth2.0
 `;
 
 function builder(text){
-  const t = load("junos-config-report.html");
+  const t = load("junos-workbench.html");
   t.$("raw").value = text;
   t.$("parseBtn").click();
   return t;
@@ -2747,7 +2747,7 @@ function form(t, over){
 }
 const cmds = res => res.lines.filter(l => l.t || l.psk).map(l => l.t || (l.pre + l.ph + l.post));
 
-describe("junos-config-report / vpn builder", () => {
+describe("junos-workbench / vpn builder", () => {
   it("reads the ISPs, LANs, free units and backup preference out of show route alone", () => {
     const t = builder(BUILD_ROUTES), ctx = t.window.__vpnContext();
     eq(ctx.isps.map(i => [i.iface, i.gw, i.addr, i.pref]),
@@ -2838,7 +2838,7 @@ describe("junos-config-report / vpn builder", () => {
   });
 
   it("puts a typed key into the copied commands and nowhere else", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("sampleBtn").click();
     t.$("viewBuild").click();
     eq(t.errors, []);
@@ -2873,8 +2873,65 @@ describe("junos-config-report / vpn builder", () => {
     eq(t.doc.querySelector("#buildOut input.psk").value, "", "Clear forgets the key");
   });
 
+  it("writes what the remote side needs, with no key in it", () => {
+    const t = builder(BUILD_ROUTES);
+    let h = t.window.__buildVpn(form(t)).handoff.text;
+    includes(h, "VPN parameters for NYC");
+    includes(h, "IKE version:                   IKEv2");
+    includes(h, "Encryption:                    AES-256-CBC");
+    includes(h, "Integrity / PRF:               HMAC-SHA-384-192, PRF HMAC-SHA-384");
+    includes(h, "DH group:                      Group 20 (ECP-384)");
+    includes(h, "AES-256-GCM (16-byte ICV)");
+    includes(h, "PFS:                           Group 20 (ECP-384)");
+    includes(h, "Our public IP (your peer):     203.0.113.50", "our ISP address is their peer");
+    includes(h, "Your public IP (our peer):     192.0.2.10");
+    includes(h, "Your tunnel interface:         10.1.4.10/30");
+    includes(h, "Behind us:                     10.10.96.0/22, 10.10.108.0/24");
+    includes(h, "Behind you:                    10.20.0.0/16");
+    includes(h, "pre-shared keys will be sent separately");
+    excludes(h, "<PSK", "no placeholder, let alone a key");
+
+    h = t.window.__buildVpn(form(t, { mode:"bgp", localAs:"65001", remoteAs:"65002",
+      c:Object.assign(t.window.__freshBuild().c, { ipsEnc:"aes-256-cbc", pfs:"none" }) })).handoff.text;
+    includes(h, "Tunnel 1 session:              your 10.1.4.10 to our 10.1.4.9 (eBGP, single hop)");
+    includes(h, "We accept from you:            10.20.0.0/16 and anything more specific");
+    includes(h, "Integrity:                     HMAC-SHA-256-128");
+    includes(h, "PFS:                           None");
+  });
+
+  it("shows the remote side's sheet in its own field, without the typed key", () => {
+    const t = load("junos-workbench.html");
+    t.$("sampleBtn").click();
+    t.$("viewBuild").click();
+    eq(t.doc.title, "Junos Workbench");
+    const psk = t.doc.querySelector("#buildOut input.psk");
+    psk.value = "Sup3r-Secret-Key";
+    psk.dispatchEvent(new t.window.Event("input", { bubbles:true }));
+    includes(t.$("buildHandoff").value, "VPN parameters for BRANCH2");
+    excludes(t.$("buildHandoff").value, "Sup3r-Secret-Key");
+
+    t.$("buildHandoff").value += "\nCall me on 555-0100.";
+    t.$("buildHandoff").dispatchEvent(new t.window.Event("input", { bubbles:true }));
+    let copied = "";
+    Object.defineProperty(t.window.navigator, "clipboard", { configurable:true,
+      value:{ writeText: s => { copied = s; return Promise.resolve(); } } });
+    t.$("buildHandoffCopy").click();
+    includes(copied, "Call me on 555-0100.", "what was edited is what is copied");
+    excludes(copied, "Sup3r-Secret-Key");
+
+    t.$("mdBtn").click();
+    includes(copied, "For the remote side:");
+    ok(t.window.__exportEverything().some(f => /vpn-handoff\.csv$/.test(f.name)));
+
+    const site = t.doc.querySelector('#build input[data-k="site"]');
+    site.value = "";
+    site.dispatchEvent(new t.window.Event("input", { bubbles:true }));
+    eq(t.$("buildHandoff").value, "", "nothing to send while the form is incomplete");
+    ok(t.$("buildHandoffCopy").disabled);
+  });
+
   it("keeps a field's focus while typing, and redraws the form on a structural change", () => {
-    const t = load("junos-config-report.html");
+    const t = load("junos-workbench.html");
     t.$("sampleBtn").click();
     t.$("viewBuild").click();
     const site = t.doc.querySelector('#build input[data-k="site"]');

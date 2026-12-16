@@ -1,10 +1,10 @@
 # Junos Workbench
 
-One HTML file, `junos-config-report.html`, that turns a Junos configuration into a readable
+One HTML file, `junos-workbench.html`, that turns a Junos configuration into a readable
 report and builds new configuration from it, such as a route-based VPN, in the browser,
 with nothing uploaded anywhere.
 
-Open [`junos-config-report.html`](junos-config-report.html) from your filesystem — double
+Open [`junos-workbench.html`](junos-workbench.html) from your filesystem — double
 click it, or copy it onto a jump host and open it there. Paste a configuration, or drop a
 file on it. That is the whole setup.
 
@@ -125,6 +125,13 @@ peer from one routing table, a name that already exists, a catch-all policy the 
 would sit behind (it adds an `insert ... before`), and where IKE has to be allowed in
 without taking away what the zone already allows.
 
+**A sheet for the remote side.** Under the commands, a second text field holds what the
+person running the far end needs to configure it, in vendor-neutral terms: each tunnel's
+public IPs, IKE identities and tunnel interface addresses, the phase 1 and phase 2
+proposals (encryption, integrity/PRF, DH group, PFS, lifetimes), DPD, the networks on each
+side, and the BGP or static routing they should set up. It never contains a key - it says
+the keys will be sent separately. Edit it if you like, then **Copy**. It is exported too.
+
 **Pre-shared keys stay out of everything.** The commands carry a placeholder such as
 `<PSK-NYC-ISP1>` in a highlighted field. Type the key into it, then **Copy commands**. The
 key lives only in that field. Exports keep the placeholder, and **Clear** forgets it.
@@ -236,6 +243,7 @@ comes up short.
 ## History
 
 This began as three separate tools, one per command — `ipsec-sa-report.html`,
-`zone-route-report.html` and `policy-report.html`. `junos-config-report.html` covers all
+`zone-route-report.html` and `policy-report.html`. `junos-workbench.html` (first named
+`junos-config-report.html`) covers all
 three from a single input and replaces them. The originals are in the git history if you
 want them back.
