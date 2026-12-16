@@ -24,6 +24,7 @@ them by hand. This does the joins.
 | **Diagram** | A device wired out to each zone, one route box per interface — downloads as SVG |
 | **Policies** | Ordered per zone pair, with addresses and applications resolved through the address book, and what each policy logs — including logging inherited from config groups |
 | **VPN** | `security ipsec vpn` joined to its gateway, policies and proposals, alongside live IKE and IPsec state |
+| **Build VPN** | Writes the `set` commands for a new route-based VPN to a remote site, one tunnel per ISP, with the local side read from the paste |
 | **Flow** | Would this flow pass? Writes the `show security match-policies` command, then reads the device's answer back against the config |
 | **Logging** | Where session logs go — `security log` streams and `system syslog` destinations, each with the interface and zone it leaves by — and what each policy logs (session-init, session-close, drops) |
 
@@ -95,6 +96,37 @@ passed the flow, a permit into a tunnel that is down, cluster nodes that disagre
 The device makes the decision, not this page. Predefined `junos-*` applications and
 groups expanded here without the device's own `display inheritance` are only an
 approximation, so a verdict worked out locally would only be a plausible guess.
+
+### Building a new VPN
+
+The **Build VPN** view writes the configuration for a new route-based VPN to one remote
+site. It needs `show configuration | display inheritance` and `show route`, both already in
+the one-shot block. Everything about the local side comes from them:
+
+- **ISPs**: every interface a static default route leaves by, primary first (main table,
+  then lowest preference). Each one gets a tunnel. The IKE local address is the interface's
+  own address, from the config or, failing that, its `Local` route.
+- **Local networks**: connected and static routes in `inet.0` that leave by an inside
+  interface: not `st0`, not management (`fxp0`, `lo0`, ...), not an ISP. Receive, reject and
+  BGP routes are left out. A network inside a larger one on the list starts unticked. Add
+  anything else, such as OSPF routes, by hand.
+- **Free resources**: the next unused `st0` unit, the next free /30 after the subnet the
+  box's other tunnels use, the zone the other `st0` units are in, and the preference the box
+  already gives backup tunnel routes.
+
+You type in the site name, the remote networks, a peer address per tunnel and the crypto
+(strong defaults: IKEv2, AES-256, SHA-384, group 20, AES-256-GCM, PFS group 20). Static
+routes or eBGP with BFD; equal ranks give active/active.
+
+What it checks: a remote network overlapping a local one or another VPN's route, a `st0`
+unit or tunnel subnet already in use, a peer that is already a gateway, two tunnels to one
+peer from one routing table, a name that already exists, a catch-all policy the new ones
+would sit behind (it adds an `insert ... before`), and where IKE has to be allowed in
+without taking away what the zone already allows.
+
+**Pre-shared keys stay out of everything.** The commands carry a placeholder such as
+`<PSK-NYC-ISP1>` in a highlighted field. Type the key into it, then **Copy commands**. The
+key lives only in that field. Exports keep the placeholder, and **Clear** forgets it.
 
 ### Logging
 

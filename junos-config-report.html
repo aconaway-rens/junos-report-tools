@@ -328,6 +328,29 @@
   .inh{font-family:var(--mono);font-size:10px;letter-spacing:.03em;border:1px dashed var(--ink-dim);border-radius:3px;padding:0 5px;color:var(--ink-dim);cursor:help}
   .card .table-in th{position:static}
 
+  /* ---------- vpn builder ---------- */
+  .build{display:none;margin-top:22px;flex-direction:column;gap:14px}
+  .build.on{display:flex}
+  .fld.wide{grid-column:1 / -1}
+  .fld textarea{min-height:64px;font-size:12.5px;background:var(--ground)}
+  .fld .chk{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--ink-dim);padding:7px 0}
+  .fld .chk input{width:auto;flex:0 0 auto}
+  .tun td{padding:7px 8px}
+  .tun .sub{white-space:normal;max-width:230px}
+  .bcell{width:100%;min-width:104px;background:var(--ground);color:var(--ink);border:1px solid var(--rule);border-radius:4px;font-family:var(--mono);font-size:12.5px;padding:5px 7px}
+  .bcell.narrow{min-width:48px;max-width:64px}
+  .bcell::placeholder{color:var(--ink-faint)}
+  .lanrow{display:grid;grid-template-columns:22px minmax(150px,auto) minmax(0,1fr);gap:2px 12px;align-items:baseline;padding:6px 16px;border-top:1px solid var(--rule-soft);font-family:var(--mono);font-size:12.5px}
+  .lanrow .how{color:var(--ink-faint);font-size:11.5px}
+  .lanrow.off .pfx{color:var(--ink-faint)}
+  .lan-add{padding:10px 16px;border-top:1px solid var(--rule-soft)}
+  .setout{margin:0 16px 14px;background:var(--ground);border:1px solid var(--rule);border-radius:4px;padding:9px 11px;font-family:var(--mono);font-size:12px;line-height:1.6;overflow:auto;max-height:640px}
+  .setout .ln{white-space:pre}
+  .setout .cm{color:var(--ink-faint)}
+  .setout input.psk{font-family:var(--mono);font-size:12px;background:var(--panel-2);color:var(--out);border:1px dashed var(--out);border-radius:3px;padding:0 5px;min-width:180px}
+  .setout input.psk.set{color:var(--ok);border-color:var(--ok);border-style:solid}
+  .setout.pending{color:var(--ink-faint);white-space:pre-wrap}
+
   .hidden{display:none !important}
   .foot{margin-top:34px;font-size:12px;color:var(--ink-faint);line-height:1.6}
   .foot code{font-family:var(--mono)}
@@ -364,8 +387,7 @@
   <div class="pane" id="pane">
     <div class="pane-head">
       <label class="eyebrow" for="raw">Configuration</label>
-      <span class="cmd">show configuration</span>
-      <span class="cmd">| display inheritance</span>
+      <span class="cmd">show configuration | display inheritance</span>
       <span class="spacer"></span>
       <span class="state" id="inputState">not parsed</span>
     </div>
@@ -468,6 +490,7 @@ the configuration. Each capture is picked out and ticked off below."></textarea>
       <button id="viewDiagram" aria-pressed="false">Diagram</button>
       <button id="viewPolicies" aria-pressed="false">Policies</button>
       <button id="viewVpn" aria-pressed="false">VPN</button>
+      <button id="viewBuild" aria-pressed="false">Build VPN</button>
       <button id="viewFlow" aria-pressed="false">Flow</button>
       <button id="viewLogging" aria-pressed="false">Logging</button>
     </div>
@@ -584,6 +607,8 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
     </div>
   </div>
 
+  <div class="build" id="build"></div>
+
   <p class="foot">
     <b>Where the numbers come from.</b> Everything on this page is read out of the text above — the file
     you open is read in the browser and never leaves it. Routes marked <code>config</code> are the
@@ -611,7 +636,7 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
     carries them. Hit counts are policy lookups since the counters were last cleared, not sessions
     logged.
   </p>
-  <div class="ver">Version 1.3</div>
+  <div class="ver">Version 1.4</div>
 </div>
 
 <script>
@@ -3405,6 +3430,674 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
     };
   }
 
+  /* ============================ VPN BUILDER ============================
+     Writes the set commands for a new route-based VPN to one remote site, one tunnel
+     per ISP. The local side is read from the model - the ISP interfaces and gateways
+     (from the static default routes), the LANs behind the box (connected and static
+     routes that leave by an inside interface), the zones, and the st0 units and tunnel
+     subnets already taken. Only the remote side is typed in.
+
+     Pre-shared keys never enter the model. The commands carry a placeholder, the
+     engineer types the key into the output just before copying, and every export
+     keeps the placeholder.                                                         */
+
+  var BUILD_OPTS = {
+    ikeEnc:  ["aes-256-cbc","aes-128-cbc","aes-256-gcm","aes-128-gcm"],
+    ikeAuth: ["sha-384","sha-256","sha1"],
+    dh:      ["group20","group19","group21","group14","group24","group15","group16"],
+    version: ["v2-only","v1-only"],
+    ipsEnc:  ["aes-256-gcm","aes-128-gcm","aes-256-cbc","aes-128-cbc"],
+    ipsAuth: ["hmac-sha-256-128","hmac-sha1-96"],
+    pfs:     ["group20","group19","group21","group14","group24","group15","group16","none"]
+  };
+  var BUILD_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+
+  function freshBuild(){
+    return { site:"", mode:"static", vpnZone:"", remoteLans:"", localAs:"", remoteAs:"",
+             backupPref:"", monitor:null, extraLans:"", lanOff:{}, lanOn:{}, tunnels:{},
+             c:{ ikeEnc:"aes-256-cbc", ikeAuth:"sha-384", dh:"group20", ikeLife:"28800", version:"v2-only",
+                 ipsEnc:"aes-256-gcm", ipsAuth:"hmac-sha-256-128", pfs:"group20", ipsLife:"3600" } };
+  }
+
+  function v4Int(a){ var b = v4Bits(a); return b ? parseInt(b, 2) : null; }
+  function intV4(n){ return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join("."); }
+  function netOverlap(a, b){
+    if(!a || !b || a.v6 !== b.v6) return false;
+    var n = Math.min(a.len, b.len);
+    return a.bits.slice(0, n) === b.bits.slice(0, n);
+  }
+  // Interfaces that never carry user traffic to a LAN or an ISP.
+  function isMgmtIf(n){ return /^(fxp|em|me|vme|mgmt|lo)\d/.test(String(n)); }
+  function isTunIf(n){ return /^(st\d+|gr-|ip-|lt-|lsq-)/.test(String(n)); }
+  function isPrivateV4(a){
+    var bits = v4Bits(a);
+    if(!bits) return false;
+    return ["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","100.64.0.0/10"].some(function(c){ return inNet(bits, network(c)); });
+  }
+  // Names one level below pat: every gateway, every BGP group, and so on.
+  function namesAt(flat, pat){
+    var out = [];
+    walk(flat, pat.concat(["*"]), function(rest, rec){ push(out, rec.p[pat.length]); });
+    return out;
+  }
+
+  function vpnContext(m){
+    var flat = m.flat, ctx = {
+      isps:[], lans:[], zones:[], usedUnits:{}, maxUnit:-1, st0Nets:[], connected:[],
+      vpnZone:"", localAs:"", backupPref:"", monitor:false, gwPeers:{}, peerRoutes:{},
+      catchAll:{}, policyNames:{}, books:{ legacy:false, addrByValue:{}, addrByName:{}, sets:{} },
+      names:{}, tcpMss:false, fwdExport:false, haveLive:m.opRouteCount > 0, host:m.host
+    };
+
+    // Every interface address, from the config and from live Direct/Local routes, so a
+    // tunnel subnet can be checked against all of them whichever table they live in.
+    m.ifx.order.forEach(function(n){
+      m.ifx.units[n].addrs.forEach(function(a){
+        var net = network(a.addr);
+        if(net && !net.v6) ctx.connected.push({ net:net, iface:n });
+      });
+    });
+    m.routes.forEach(function(r){
+      if(r.protocol !== "Direct") return;
+      var net = network(r.prefix), pa = r.paths[0];
+      if(net && !net.v6 && pa && pa.iface) ctx.connected.push({ net:net, iface:pa.iface });
+    });
+
+    // ISPs: an interface a static default route leaves by. Main table first, then by
+    // preference, so the primary internet path comes first.
+    var defs = m.routes.filter(function(r){ return r.prefix === "0.0.0.0/0" && r.protocol === "Static"; });
+    defs.sort(function(a, b){
+      var am = a.table === "inet.0" ? 0 : 1, bm = b.table === "inet.0" ? 0 : 1;
+      if(am !== bm) return am - bm;
+      return (parseInt(a.pref, 10) || 0) - (parseInt(b.pref, 10) || 0);
+    });
+    var seenIf = {};
+    defs.forEach(function(r){
+      r.paths.forEach(function(pa){
+        if(!pa.iface || !pa.nh || seenIf[pa.iface] || isMgmtIf(pa.iface) || isTunIf(pa.iface)) return;
+        seenIf[pa.iface] = true;
+        var U = m.ifx.units[pa.iface], addr = "";
+        if(U) U.addrs.some(function(a){ if(a.af === "inet"){ addr = a.addr.split("/")[0]; return true; } return false; });
+        // Live output alone has no interface addresses, but the Local route is one.
+        if(!addr) m.routes.some(function(lr){
+          if(lr.protocol !== "Local" || !lr.paths.some(function(p){ return p.iface === pa.iface; })) return false;
+          var a2 = lr.prefix.split("/")[0];
+          if(!v4Bits(a2)) return false;
+          addr = a2; return true;
+        });
+        var inst = U && !U.notConfigured ? U.instance : (r.table === "inet.0" ? "" : r.table.replace(/\.inet\.0$/, ""));
+        ctx.isps.push({ iface:pa.iface, gw:pa.nh, addr:addr, table:r.table, instance:inst,
+                        pref:r.pref, zone:m.ifaceZone[pa.iface] || "" });
+      });
+    });
+    var ispIf = {};
+    ctx.isps.forEach(function(i){ ispIf[i.iface] = true; });
+
+    // Local networks: connected and static routes in the main table that leave by an
+    // inside interface. Not st0 (another VPN), not management, not an ISP.
+    var seenP = {};
+    m.routes.forEach(function(r){
+      if(r.table !== "inet.0" || !r.active) return;
+      if(r.protocol !== "Direct" && r.protocol !== "Static") return;
+      var net = network(r.prefix);
+      if(!net || net.v6 || net.len === 0 || seenP[net.cidr]) return;
+      var pa = r.paths.filter(function(p){ return p.iface && (p.kind === "direct" || p.kind === "via"); })[0];
+      if(!pa || isMgmtIf(pa.iface) || isTunIf(pa.iface) || ispIf[pa.iface]) return;
+      seenP[net.cidr] = true;
+      ctx.lans.push({ prefix:net.cidr, net:net, iface:pa.iface, via:pa.nh || "", protocol:r.protocol,
+                      zone:m.ifaceZone[pa.iface] || "", coveredBy:"" });
+    });
+    ctx.lans.forEach(function(c){
+      ctx.lans.forEach(function(d){
+        if(d !== c && d.net.len < c.net.len && inNet(c.net.bits, d.net) &&
+           (!c.coveredBy || d.net.len < network(c.coveredBy).len)) c.coveredBy = d.prefix;
+      });
+    });
+    ctx.lans.sort(function(a, b){ return a.net.bits < b.net.bits ? -1 : (a.net.bits > b.net.bits ? 1 : a.net.len - b.net.len); });
+
+    // st0 units and tunnel subnets already taken.
+    function useUnit(name){
+      var mm = String(name).match(/^st0\.(\d+)$/);
+      if(!mm) return;
+      var u = parseInt(mm[1], 10);
+      ctx.usedUnits[u] = true;
+      if(u > ctx.maxUnit) ctx.maxUnit = u;
+    }
+    m.ifx.order.forEach(function(n){
+      if(!/^st0\./.test(n)) return;
+      useUnit(n);
+      m.ifx.units[n].addrs.forEach(function(a){
+        var net = network(a.addr);
+        if(net && !net.v6) ctx.st0Nets.push(net);
+      });
+    });
+    m.routes.forEach(function(r){
+      r.paths.forEach(function(p){
+        if(!p.iface || !/^st0\./.test(p.iface)) return;
+        useUnit(p.iface);
+        if(r.protocol === "Direct"){
+          var net = network(r.prefix);
+          if(net && !net.v6 && !ctx.st0Nets.some(function(x){ return x.cidr === net.cidr; })) ctx.st0Nets.push(net);
+        }
+      });
+    });
+
+    ctx.zones = m.zones.filter(function(z){ return z.kind === "security"; }).map(function(z){ return z.name; });
+    var best = 0;
+    m.zones.forEach(function(z){
+      var n = z.interfaces.filter(function(i){ return /^st0\./.test(i); }).length;
+      if(n > best){ best = n; ctx.vpnZone = z.name; }
+    });
+
+    // The preference the box already gives a backup tunnel's static route.
+    var prefCount = {};
+    m.routes.forEach(function(r){
+      if(r.protocol !== "Static" || !r.pref || r.pref === "5") return;
+      if(!r.paths.some(function(p){ return /^st0\./.test(p.iface || ""); })) return;
+      prefCount[r.pref] = (prefCount[r.pref] || 0) + 1;
+    });
+    Object.keys(prefCount).forEach(function(p){
+      if(!ctx.backupPref || prefCount[p] > prefCount[ctx.backupPref]) ctx.backupPref = p;
+    });
+
+    walk(flat, ["routing-options","autonomous-system"], function(rest){ ctx.localAs = rest[0] || ""; });
+    ctx.monitor = m.vpnCfg.order.some(function(n){ return m.vpnCfg.vpn[n].monitor; });
+    Object.keys(m.vpnCfg.gw || {}).forEach(function(g){
+      m.vpnCfg.gw[g].addresses.forEach(function(a){ ctx.gwPeers[a] = g; });
+    });
+    m.routes.forEach(function(r){
+      if(r.table !== "inet.0" || r.protocol !== "Static" || !/\/32$/.test(r.prefix)) return;
+      var p = r.paths[0] || {};
+      ctx.peerRoutes[r.prefix.split("/")[0]] = { nh:p.nh || "", iface:p.iface || "" };
+    });
+
+    m.policies.forEach(function(p){
+      var k = p.from + " " + p.to;
+      (ctx.policyNames[k] = ctx.policyNames[k] || []).push(p.name);
+      if(!p.inactive && p.action && isCatchAll(p) && !ctx.catchAll[k]) ctx.catchAll[k] = p.name;
+    });
+
+    m.books.order.forEach(function(bn){
+      var B = m.books.books[bn];
+      if(bn.indexOf("zone ") === 0){ ctx.books.legacy = true; return; }
+      Object.keys(B.addresses).forEach(function(a){
+        var net = network(B.addresses[a]);
+        if(net && !ctx.books.addrByValue[net.cidr]) ctx.books.addrByValue[net.cidr] = a;
+        ctx.books.addrByName[a] = B.addresses[a];
+      });
+      Object.keys(B.sets).forEach(function(s){ ctx.books.sets[s] = true; });
+    });
+
+    ctx.names = {
+      vpn:m.vpnCfg.order, gw:Object.keys(m.vpnCfg.gw || {}), ikePol:Object.keys(m.vpnCfg.ikePol || {}),
+      ikeProp:Object.keys(m.vpnCfg.ikeProp || {}), ipsPol:Object.keys(m.vpnCfg.ipsPol || {}),
+      ipsProp:Object.keys(m.vpnCfg.ipsProp || {}),
+      bgpGroup:namesAt(flat, ["protocols","bgp","group"]),
+      policyStatement:namesAt(flat, ["policy-options","policy-statement"]),
+      prefixList:namesAt(flat, ["policy-options","prefix-list"])
+    };
+    ctx.tcpMss = has(flat, ["security","flow","tcp-mss","ipsec-vpn"]);
+    ctx.fwdExport = has(flat, ["routing-options","forwarding-table","export"]);
+    return ctx;
+  }
+
+  // Where IKE is allowed in on an interface, and where to add it if it is not.
+  // Interface-level host-inbound-traffic replaces the zone's for that interface, so
+  // adding it at the interface on a zone that only sets it zone-wide would quietly
+  // take away everything else the zone allowed there.
+  function ikeInbound(flat, zone, iface){
+    var ifLevel = false, zoneLevel = false, ok = false;
+    walk(flat, ["security","zones","security-zone","*"], function(rest, rec){
+      if(rec.p[3] !== zone) return;
+      if(rest[0] === "host-inbound-traffic"){
+        zoneLevel = true;
+        if(rest[1] === "system-services" && (rest[2] === "ike" || rest[2] === "all") && rest[3] !== "except") ok = ok || "zone";
+      }
+      if(rest[0] === "interfaces" && rest[1] === iface && rest[2] === "host-inbound-traffic"){
+        ifLevel = true;
+        if(rest[3] === "system-services" && (rest[4] === "ike" || rest[4] === "all") && rest[5] !== "except") ok = "iface";
+      }
+    });
+    // An interface-level block overrides the zone, so a zone-level ike does not count there.
+    if(ifLevel && ok !== "iface") ok = false;
+    return { ok:!!ok, where: ifLevel ? "iface" : (zoneLevel ? "zone" : "iface") };
+  }
+
+  // The next free /30s for tunnel addressing: carry on from the subnet the box's other
+  // st0 units mostly come from, skipping anything already connected.
+  function suggestTunnelNets(ctx, count){
+    var groups = {}, pick = null, out = [];
+    ctx.st0Nets.forEach(function(n){
+      if(n.len !== 30) return;
+      var g = n.cidr.split(".").slice(0, 2).join(".");
+      (groups[g] = groups[g] || []).push(v4Int(n.cidr.split("/")[0]));
+    });
+    Object.keys(groups).forEach(function(g){ if(!pick || groups[g].length > groups[pick].length) pick = g; });
+    var at = pick ? Math.max.apply(null, groups[pick]) : v4Int("169.254.100.0") - 4;
+    for(var guard = 0; out.length < count && guard < 4096; guard++){
+      at += 4;
+      var cand = network(intV4(at >>> 0) + "/30");
+      if(!cand) break;
+      var clash = ctx.connected.some(function(c){ return netOverlap(c.net, cand); }) ||
+                  ctx.st0Nets.some(function(c){ return netOverlap(c, cand); });
+      if(!clash) out.push({ local:intV4((at + 1) >>> 0) + "/30", remote:intV4((at + 2) >>> 0) });
+    }
+    return out;
+  }
+
+  // The longest-match main-table route for an address, and the zone it leaves into.
+  function zoneOfNet(m, net){
+    var best = null;
+    m.routes.forEach(function(r){
+      if(r.table !== "inet.0" || !r.active) return;
+      var rn = network(r.prefix), pa = r.paths.filter(function(p){ return p.iface; })[0];
+      if(!rn || !pa || !inNet(net.bits, rn) || rn.len > net.len) return;
+      if(!best || rn.len > best.len) best = { len:rn.len, iface:pa.iface };
+    });
+    return best ? (m.ifaceZone[best.iface] || "") : "";
+  }
+
+  function parsePrefixList(text, where, problems){
+    var out = [];
+    String(text || "").split(/[\s,;]+/).filter(Boolean).forEach(function(tok){
+      var net = tok.indexOf("/") === -1 ? network(tok + "/32") : network(tok);
+      if(!net || net.v6){ problems.push(where + ": " + tok + " is not an IPv4 prefix"); return; }
+      var given = tok.indexOf("/") === -1 ? tok + "/32" : tok;
+      if(net.cidr !== given){ problems.push(where + ": " + tok + " has host bits set - the network is " + net.cidr); return; }
+      if(!out.some(function(n){ return n.cidr === net.cidr; })) out.push(net);
+    });
+    return out;
+  }
+
+  function buildVpn(m, f){
+    var ctx = vpnContext(m);
+    var res = { ready:false, missing:[], problems:[], notes:[], lines:[], ctx:ctx, tunnels:[], lans:[], remote:[] };
+    var problems = res.problems;
+    function note(level, text){ res.notes.push({ level:level, text:text }); }
+    var c = f.c || freshBuild().c;
+
+    var S = String(f.site || "").trim();
+    if(!S) res.missing.push("remote site name");
+    else if(!BUILD_NAME_RE.test(S) || S.length > 24){
+      problems.push("Site name: use letters, digits, '.', '_' or '-' (up to 24), since it goes into every object name");
+    }
+
+    var mode = f.mode === "bgp" ? "bgp" : "static";
+    // Without the configuration there are no zones, names or host-inbound settings to
+    // check against. Say so once rather than once per thing that could not be checked.
+    var noCfg = !m.stmtCount;
+    if(noCfg) note("warn", "The paste has no configuration, only live output. Zones, existing object names, host-inbound-traffic and policies cannot be checked, so the address book and policies are left out. Paste show configuration | display inheritance as well.");
+    var vz = String(f.vpnZone || "").trim() || ctx.vpnZone || "VPN";
+    if(!BUILD_NAME_RE.test(vz)) problems.push("VPN zone: " + vz + " is not a valid zone name");
+
+    // ---- remote side
+    res.remote = parsePrefixList(f.remoteLans, "Remote networks", problems);
+    if(!res.remote.length && !String(f.remoteLans || "").trim()) res.missing.push("remote networks");
+
+    // ---- local networks
+    ctx.lans.forEach(function(l){
+      var on = l.coveredBy ? !!f.lanOn[l.prefix] : !f.lanOff[l.prefix];
+      if(on) res.lans.push({ prefix:l.prefix, net:l.net, zone:l.zone, iface:l.iface });
+    });
+    parsePrefixList(f.extraLans, "Extra local networks", problems).forEach(function(net){
+      if(res.lans.some(function(l){ return l.prefix === net.cidr; })) return;
+      res.lans.push({ prefix:net.cidr, net:net, zone:zoneOfNet(m, net), iface:"", extra:true });
+    });
+    if(!res.lans.length) res.missing.push("at least one local network");
+
+    // ---- tunnels
+    if(!ctx.isps.length){
+      problems.push("No ISP found: the paste has no static default route leaving by an interface. " +
+                    "The builder takes each ISP from one, so paste the configuration or show route.");
+    }
+    var sugg = suggestTunnelNets(ctx, ctx.isps.length), nextUnit = ctx.maxUnit + 1;
+    ctx.isps.forEach(function(isp, i){
+      var T = f.tunnels[isp.iface] || {};
+      var unitSug = nextUnit++;
+      while(ctx.usedUnits[unitSug]) unitSug = nextUnit++;
+      var t = {
+        isp:isp, use:T.use !== false, name:String(T.name || "").trim() || ("ISP" + (i + 1)),
+        peer:String(T.peer || "").trim(), rank:parseInt(T.rank, 10) || (i === 0 ? 1 : 2),
+        unitSug:unitSug, localSug:(sugg[i] || {}).local || "", remoteSug:(sugg[i] || {}).remote || ""
+      };
+      t.unit  = String(T.unit || "").trim() === "" ? t.unitSug : parseInt(T.unit, 10);
+      t.local = String(T.local || "").trim() || t.localSug;
+      t.remote = String(T.remote || "").trim() || t.remoteSug;
+      res.tunnels.push(t);
+    });
+    var used = res.tunnels.filter(function(t){ return t.use; });
+    if(ctx.isps.length && !used.length) res.missing.push("at least one tunnel");
+
+    var seen = { name:{}, unit:{}, peer:{}, net:{} };
+    used.forEach(function(t){
+      var w = "Tunnel " + t.name;
+      if(!BUILD_NAME_RE.test(t.name)) problems.push(w + ": the name goes into object names - letters, digits, '.', '_' or '-'");
+      if(seen.name[t.name]) problems.push(w + ": two tunnels have this name");
+      seen.name[t.name] = true;
+
+      if(!t.peer) res.missing.push("peer address for " + t.name);
+      else if(!v4Bits(t.peer)) problems.push(w + ": peer " + t.peer + " is not an IPv4 address");
+
+      if(isNaN(t.unit) || t.unit < 0) problems.push(w + ": st0 unit must be a number");
+      else if(seen.unit[t.unit]) problems.push(w + ": st0." + t.unit + " is used by two tunnels");
+      seen.unit[t.unit] = true;
+      if(ctx.usedUnits[t.unit]) note("bad", "st0." + t.unit + " already exists on this box. Pick another unit for " + t.name + ".");
+
+      if(t.rank < 1) problems.push(w + ": rank starts at 1");
+
+      var ln = network(t.local), li = t.local.split("/")[0];
+      if(!ln || ln.v6 || !/\/\d+$/.test(t.local) || ln.len > 31){
+        problems.push(w + ": local tunnel address must be address/length, such as 10.1.4.9/30");
+      } else {
+        t.net = ln;
+        if(li === ln.cidr.split("/")[0] && ln.len < 31) problems.push(w + ": " + t.local + " is the network address, not a host");
+        if(!v4Bits(t.remote) || !inNet(v4Bits(t.remote), ln)) problems.push(w + ": remote tunnel address " + t.remote + " is not in " + ln.cidr);
+        else if(t.remote === li) problems.push(w + ": local and remote tunnel addresses are the same");
+        if(seen.net[ln.cidr]) problems.push(w + ": " + ln.cidr + " is used by two tunnels");
+        seen.net[ln.cidr] = true;
+        var hitC = ctx.connected.filter(function(x){ return netOverlap(x.net, ln); })[0];
+        if(hitC) note("bad", t.name + ": tunnel subnet " + ln.cidr + " overlaps " + hitC.net.cidr + " on " + hitC.iface + ".");
+      }
+
+      if(!t.isp.addr) problems.push(w + ": no address found on " + t.isp.iface + " to use as the IKE local address. Paste the configuration.");
+      else if(isPrivateV4(t.isp.addr)){
+        note("warn", t.name + ": " + t.isp.iface + " has a private address (" + t.isp.addr + "), so the box is behind NAT. " +
+             "Add local-identity inet <public address> to " + "GW-" + S + "-" + t.name + " if the remote side expects the public address, and make sure the NAT device forwards UDP 500 and 4500.");
+      }
+      if(t.peer && v4Bits(t.peer)){
+        if(ctx.gwPeers[t.peer]) note("warn", t.peer + " is already the address of IKE gateway " + ctx.gwPeers[t.peer] + ". Two gateways to one peer on one interface need distinct identities.");
+        if(seen.peer[t.peer] && seen.peer[t.peer] === (t.isp.instance || "-")){
+          note("bad", "Two tunnels go to " + t.peer + " from the same routing table. A /32 to the peer can only point at one ISP, so one of them would leave by the wrong ISP. Use a second peer address.");
+        }
+        seen.peer[t.peer] = t.isp.instance || "-";
+      }
+      if(!t.isp.zone && !noCfg) note("bad", t.isp.iface + " is in no security zone, so IKE cannot come in on it.");
+    });
+
+    // ---- remote networks against what the box already routes
+    res.remote.forEach(function(rn){
+      ctx.lans.forEach(function(l){
+        if(netOverlap(l.net, rn)) note("bad", "Remote network " + rn.cidr + " overlaps local " + l.prefix + " (" + l.iface + "). Traffic between them will not route.");
+      });
+      m.routes.forEach(function(r){
+        if(r.table !== "inet.0" || !r.active || r.prefix === "0.0.0.0/0") return;
+        var n = network(r.prefix), p = r.paths.filter(function(x){ return x.iface; })[0];
+        if(!n || !p || !/^st0\./.test(p.iface) || !netOverlap(n, rn)) return;
+        note(n.cidr === rn.cidr ? "bad" : "warn", "Remote network " + rn.cidr + " is already routed by another VPN: " + r.prefix + " via " + p.iface +
+          (n.cidr === rn.cidr ? ". These static routes would add next-hops to that route." : "."));
+      });
+    });
+
+    var localAs = "";
+    if(mode === "bgp"){
+      localAs = String(f.localAs || "").trim() || ctx.localAs;
+      if(!localAs) res.missing.push("local AS");
+      else if(!/^\d+(\.\d+)?$/.test(localAs)) problems.push("Local AS: " + localAs + " is not an AS number");
+      else if(!ctx.localAs && m.routes.some(function(r){ return r.protocol === "BGP"; })){
+        note("bad", "show route has BGP routes, so this box already has an AS, but the paste has no autonomous-system to read it from. Check it before loading set routing-options autonomous-system " + localAs + ".");
+      }
+      else if(ctx.localAs && localAs !== ctx.localAs) note("bad", "This box is already AS " + ctx.localAs + ". Setting " + localAs + " changes it for every BGP session.");
+      var ras = String(f.remoteAs || "").trim();
+      if(!ras) res.missing.push("remote AS");
+      else if(!/^\d+(\.\d+)?$/.test(ras)) problems.push("Remote AS: " + ras + " is not an AS number");
+    }
+    var backup = parseInt(String(f.backupPref || "").trim() || ctx.backupPref || "10", 10);
+    if(mode === "static" && (isNaN(backup) || backup < 1 || backup > 255)) problems.push("Backup preference must be 1-255");
+
+    if(res.missing.length || problems.length) return res;
+    res.ready = true;
+
+    // ---------------------------------------------------------------- lines
+    var L = res.lines, sec = "";
+    function head(t){ sec = t; L.push({ c:"" }, { c:"# ---- " + t }); }
+    function add(t){ L.push({ s:sec, t:t }); }
+    function exists(kind, name, what){
+      if((ctx.names[kind] || []).indexOf(name) !== -1) note("warn", what + " " + name + " already exists. These lines would merge into it.");
+    }
+    var ranks = uniq(used.map(function(t){ return t.rank; })).sort(function(a, b){ return a - b; });
+    var best = ranks[0];
+    var ecmp = used.filter(function(t){ return t.rank === best; }).length > 1;
+    var ikeGcm = /gcm/.test(c.ikeEnc), ipsGcm = /gcm/.test(c.ipsEnc);
+    var P = { ikeProp:"IKE-PROP-" + S, ipsProp:"IPSEC-PROP-" + S, ipsPol:"IPSEC-POL-" + S };
+    used.forEach(function(t){
+      t.vpn = "VPN-" + S + "-" + t.name; t.gw = "GW-" + S + "-" + t.name; t.ikePol = "IKE-POL-" + S + "-" + t.name;
+      t.st0 = "st0." + t.unit; t.psk = t.vpn; t.ph = "<PSK-" + S + "-" + t.name + ">";
+    });
+
+    L.push({ c:"# New route-based VPN to " + S + (ctx.host ? " on " + ctx.host : "") + " - " + mode +
+             (mode === "static" ? (ecmp ? ", equal-cost tunnels" : ", primary/backup tunnels") : (ecmp ? ", BGP multipath" : ", BGP with ranked paths")) });
+    L.push({ c:"# configure -> load set terminal -> paste -> show | compare -> commit check -> commit confirmed 5 -> commit" });
+
+    head("Tunnel interfaces");
+    used.forEach(function(t){
+      add("set interfaces st0 unit " + t.unit + ' description "VPN to ' + S + " via " + t.name + '"');
+      add("set interfaces st0 unit " + t.unit + " family inet address " + t.local);
+    });
+    if(!ctx.tcpMss && !noCfg) add("set security flow tcp-mss ipsec-vpn mss 1350");
+
+    var pins = used.filter(function(t){ return !t.isp.instance; });
+    if(pins.length){
+      head("Pin each peer to its ISP");
+      var pinned = {};
+      pins.forEach(function(t){
+        if(pinned[t.peer]) return;
+        pinned[t.peer] = true;
+        var ex = ctx.peerRoutes[t.peer];
+        if(ex && ex.nh === t.isp.gw){ note("info", "A /32 to " + t.peer + " via " + t.isp.gw + " is already there, so it is not repeated."); return; }
+        if(ex) note("bad", "A static route to " + t.peer + "/32 already points " + (ex.nh ? "to " + ex.nh : "out " + ex.iface) +
+                    ". This line adds " + t.isp.gw + " as a second next-hop; remove the old one if " + t.name + " should own it.");
+        add("set routing-options static route " + t.peer + "/32 next-hop " + t.isp.gw);
+      });
+    }
+    used.forEach(function(t){
+      if(t.isp.instance) note("warn", t.isp.iface + " is in routing instance " + t.isp.instance + ", so IKE to " + t.peer +
+        " leaves by that instance's routes and no /32 is added. The st0 unit stays in the main table: check that your release supports an IKE gateway whose external interface is in another routing instance.");
+    });
+
+    head("IKE (phase 1)");
+    exists("ikeProp", P.ikeProp, "IKE proposal");
+    add("set security ike proposal " + P.ikeProp + " authentication-method pre-shared-keys");
+    add("set security ike proposal " + P.ikeProp + " dh-group " + c.dh);
+    if(!ikeGcm) add("set security ike proposal " + P.ikeProp + " authentication-algorithm " + c.ikeAuth);
+    add("set security ike proposal " + P.ikeProp + " encryption-algorithm " + c.ikeEnc);
+    add("set security ike proposal " + P.ikeProp + " lifetime-seconds " + (parseInt(c.ikeLife, 10) || 28800));
+    if(ikeGcm && c.version !== "v2-only") note("bad", "GCM in IKE needs IKEv2. Set the version to v2-only or pick a CBC cipher.");
+    used.forEach(function(t){
+      exists("ikePol", t.ikePol, "IKE policy");
+      exists("gw", t.gw, "IKE gateway");
+      L.push({ c:"" });
+      add("set security ike policy " + t.ikePol + " proposals " + P.ikeProp);
+      L.push({ s:sec, psk:t.psk, ph:t.ph, pre:"set security ike policy " + t.ikePol + ' pre-shared-key ascii-text "', post:'"' });
+      add("set security ike gateway " + t.gw + " ike-policy " + t.ikePol);
+      add("set security ike gateway " + t.gw + " address " + t.peer);
+      add("set security ike gateway " + t.gw + " external-interface " + t.isp.iface);
+      add("set security ike gateway " + t.gw + " local-address " + t.isp.addr);
+      add("set security ike gateway " + t.gw + " version " + c.version);
+      add("set security ike gateway " + t.gw + " dead-peer-detection probe-idle-tunnel");
+      add("set security ike gateway " + t.gw + " dead-peer-detection interval 10");
+      add("set security ike gateway " + t.gw + " dead-peer-detection threshold 3");
+    });
+
+    head("IPsec (phase 2)");
+    exists("ipsProp", P.ipsProp, "IPsec proposal");
+    exists("ipsPol", P.ipsPol, "IPsec policy");
+    add("set security ipsec proposal " + P.ipsProp + " protocol esp");
+    if(!ipsGcm) add("set security ipsec proposal " + P.ipsProp + " authentication-algorithm " + c.ipsAuth);
+    add("set security ipsec proposal " + P.ipsProp + " encryption-algorithm " + c.ipsEnc);
+    add("set security ipsec proposal " + P.ipsProp + " lifetime-seconds " + (parseInt(c.ipsLife, 10) || 3600));
+    if(c.pfs !== "none") add("set security ipsec policy " + P.ipsPol + " perfect-forward-secrecy keys " + c.pfs);
+    add("set security ipsec policy " + P.ipsPol + " proposals " + P.ipsProp);
+    var monitor = mode === "static" && (f.monitor === null || f.monitor === undefined ? ctx.monitor : !!f.monitor);
+    used.forEach(function(t){
+      exists("vpn", t.vpn, "IPsec VPN");
+      L.push({ c:"" });
+      add("set security ipsec vpn " + t.vpn + " bind-interface " + t.st0);
+      add("set security ipsec vpn " + t.vpn + " ike gateway " + t.gw);
+      add("set security ipsec vpn " + t.vpn + " ike ipsec-policy " + P.ipsPol);
+      add("set security ipsec vpn " + t.vpn + " establish-tunnels immediately");
+      if(monitor){
+        add("set security ipsec vpn " + t.vpn + " vpn-monitor optimized");
+        add("set security ipsec vpn " + t.vpn + " vpn-monitor source-interface " + t.st0);
+        add("set security ipsec vpn " + t.vpn + " vpn-monitor destination-ip " + t.remote);
+      }
+    });
+    if(c.pfs === "none") note("warn", "No PFS: a phase 2 key is derived from the phase 1 key, so one compromised key exposes both.");
+    if(c.ipsAuth === "hmac-sha1-96" && !ipsGcm) note("warn", "hmac-sha1-96 is deprecated. Use it only if the remote side can do nothing better.");
+    if(c.ikeAuth === "sha1" && !ikeGcm) note("warn", "sha1 in IKE is deprecated. Use it only if the remote side can do nothing better.");
+
+    head("Zones");
+    if(ctx.zones.indexOf(vz) === -1 && !noCfg) note("info", "Zone " + vz + " does not exist yet. These lines create it.");
+    used.forEach(function(t){
+      var b = "set security zones security-zone " + vz + " interfaces " + t.st0 + " host-inbound-traffic";
+      add(b + " system-services ping");
+      if(mode === "bgp"){ add(b + " protocols bgp"); add(b + " protocols bfd"); }
+    });
+    var ikeDone = {};
+    used.forEach(function(t){
+      var z = t.isp.zone, k = z + "|" + t.isp.iface;
+      if(!z || ikeDone[k]) return;
+      ikeDone[k] = true;
+      var ib = ikeInbound(m.flat, z, t.isp.iface);
+      if(ib.ok) return;
+      if(ib.where === "zone"){
+        add("set security zones security-zone " + z + " host-inbound-traffic system-services ike");
+        note("info", "IKE is allowed zone-wide in " + z + ", because that zone sets host-inbound-traffic at the zone level. An interface-level block would replace it on " + t.isp.iface + ".");
+      } else {
+        add("set security zones security-zone " + z + " interfaces " + t.isp.iface + " host-inbound-traffic system-services ike");
+      }
+    });
+
+    if(!noCfg) head("Address book and policies");
+    var zonesUsed = uniq(res.lans.map(function(l){ return l.zone; }));
+    res.lans.forEach(function(l){
+      if(!l.zone && !noCfg) note("warn", "Local network " + l.prefix + " routes to no zone the paste shows, so it is in the routing but in no policy.");
+    });
+    zonesUsed = zonesUsed.filter(Boolean);
+    function addrName(net){
+      var have = ctx.books.addrByValue[net.cidr];
+      if(have && !ctx.books.legacy) return { name:have, reuse:true };
+      var n = "NET-" + net.cidr.replace("/", "_");
+      if(ctx.books.addrByName[n] && network(ctx.books.addrByName[n]) && network(ctx.books.addrByName[n]).cidr !== net.cidr){
+        note("bad", "Address " + n + " already exists as " + ctx.books.addrByName[n] + ".");
+      }
+      return { name:n, reuse:false };
+    }
+    var remoteSet = "VPN-" + S + "-REMOTE";
+    function localSet(z){ return "VPN-" + S + "-LOCAL" + (zonesUsed.length > 1 ? "-" + z : ""); }
+    function book(z){ return ctx.books.legacy ? "set security zones security-zone " + z + " address-book" : "set security address-book global"; }
+    [remoteSet].concat(zonesUsed.map(localSet)).forEach(function(s){
+      if(ctx.books.sets[s]) note("warn", "Address set " + s + " already exists. These lines would add to it.");
+    });
+    if(!noCfg) res.remote.forEach(function(rn){
+      var a = addrName(rn);
+      if(!a.reuse) add(book(vz) + " address " + a.name + " " + rn.cidr);
+      add(book(vz) + " address-set " + remoteSet + " address " + a.name);
+    });
+    zonesUsed.forEach(function(z){
+      res.lans.filter(function(l){ return l.zone === z; }).forEach(function(l){
+        var a = addrName(l.net);
+        if(!a.reuse) add(book(z) + " address " + a.name + " " + l.prefix);
+        add(book(z) + " address-set " + localSet(z) + " address " + a.name);
+      });
+    });
+    if(ctx.books.legacy) note("info", "This box keeps address books inside zones, so the new addresses go there too. Junos does not allow zone and global address books together.");
+    zonesUsed.forEach(function(z){
+      if(z === vz) note("warn", "Local networks in " + z + " are in the VPN zone itself. Intra-zone traffic follows the intra-zone policy, not these.");
+      [[z, vz, "TO-" + S, localSet(z), remoteSet], [vz, z, "FROM-" + S, remoteSet, localSet(z)]].forEach(function(p){
+        var k = p[0] + " " + p[1], b = "set security policies from-zone " + p[0] + " to-zone " + p[1] + " policy " + p[2];
+        L.push({ c:"" });
+        if((ctx.policyNames[k] || []).indexOf(p[2]) !== -1) note("warn", "Policy " + p[2] + " already exists from " + p[0] + " to " + p[1] + ". These lines would merge into it.");
+        add(b + " match source-address " + p[3]);
+        add(b + " match destination-address " + p[4]);
+        add(b + " match application any");
+        add(b + " then permit");
+        add(b + " then log session-close");
+        if(ctx.catchAll[k]){
+          add("insert security policies from-zone " + p[0] + " to-zone " + p[1] + " policy " + p[2] + " before policy " + ctx.catchAll[k]);
+          note("info", p[2] + " is moved ahead of " + ctx.catchAll[k] + ", the catch-all already in " + p[0] + " → " + p[1] + ", or it would never be reached.");
+        }
+      });
+    });
+
+    if(mode === "static"){
+      head("Routing - static routes over the tunnels");
+      res.remote.forEach(function(rn){
+        used.forEach(function(t){
+          if(t.rank === best) add("set routing-options static route " + rn.cidr + " next-hop " + t.st0);
+          else add("set routing-options static route " + rn.cidr + " qualified-next-hop " + t.st0 + " preference " + (backup + (t.rank - best - 1) * 5));
+        });
+      });
+      if(!monitor && used.length > 1) note("info", "Failover relies on the tunnel going down (DPD tears the SA down, which takes st0 down). Tick VPN monitor to also catch a tunnel that is up but not passing traffic.");
+    } else {
+      head("Routing - eBGP with BFD over the tunnels");
+      var pl = "VPN-" + S + "-LOCAL", grp = "VPN-" + S;
+      exists("bgpGroup", grp, "BGP group");
+      exists("prefixList", pl, "Prefix list");
+      if(localAs !== ctx.localAs) add("set routing-options autonomous-system " + localAs);
+      res.lans.forEach(function(l){ add("set policy-options prefix-list " + pl + " " + l.prefix); });
+      ranks.forEach(function(r){
+        var ex = "VPN-" + S + "-EXPORT-R" + r, im = "VPN-" + S + "-IMPORT-R" + r, lp = Math.max(200 - 50 * (r - best), 10);
+        exists("policyStatement", ex, "Policy statement");
+        add("set policy-options policy-statement " + ex + " term LANS from prefix-list " + pl);
+        if(r > best){
+          var pre = []; for(var i = 0; i < r - best; i++) pre.push(localAs);
+          add("set policy-options policy-statement " + ex + ' term LANS then as-path-prepend "' + pre.join(" ") + '"');
+        }
+        add("set policy-options policy-statement " + ex + " term LANS then accept");
+        add("set policy-options policy-statement " + ex + " term REJECT then reject");
+        res.remote.forEach(function(rn){
+          add("set policy-options policy-statement " + im + " term LANS from route-filter " + rn.cidr + " orlonger");
+        });
+        add("set policy-options policy-statement " + im + " term LANS then local-preference " + lp);
+        add("set policy-options policy-statement " + im + " term LANS then accept");
+        add("set policy-options policy-statement " + im + " term REJECT then reject");
+      });
+      var g = "set protocols bgp group " + grp;
+      add(g + " type external");
+      add(g + " peer-as " + String(f.remoteAs).trim());
+      add(g + " hold-time 30");
+      add(g + " bfd-liveness-detection minimum-interval 1000");
+      add(g + " bfd-liveness-detection multiplier 3");
+      if(ecmp) add(g + " multipath");
+      used.forEach(function(t){
+        var nb = g + " neighbor " + t.remote;
+        add(nb + ' description "' + S + " via " + t.name + '"');
+        add(nb + " import VPN-" + S + "-IMPORT-R" + t.rank);
+        add(nb + " export VPN-" + S + "-EXPORT-R" + t.rank);
+      });
+      note("info", "Only the remote networks typed above are accepted from the peer (orlonger), and only the local networks ticked below are advertised.");
+    }
+
+    if(ecmp){
+      if(ctx.fwdExport){
+        note("info", "routing-options forwarding-table export is already set. Make sure its policy has load-balance per-packet, or only one equal-cost tunnel carries traffic.");
+      } else {
+        head("Load-balance across equal-cost tunnels");
+        add("set policy-options policy-statement ECMP-LB then load-balance per-packet");
+        add("set routing-options forwarding-table export ECMP-LB");
+        note("info", "load-balance per-packet hashes per flow on SRX, not per packet.");
+      }
+    }
+
+    L.push({ c:"" }, { c:"# ---- Verify" });
+    ["show security ike security-associations", "show security ipsec security-associations",
+     "show interfaces st0 terse"].concat(mode === "bgp" ? ["show bgp summary", "show bfd session"] : [])
+      .concat(res.remote.map(function(rn){ return "show route " + rn.cidr; }))
+      .concat(pins.map(function(t){ return "show route " + t.peer + "   (expect " + t.isp.gw + " via " + t.isp.iface + ")"; }))
+      .forEach(function(x){ L.push({ c:"#   " + x }); });
+    return res;
+  }
+
+  // The commands as text. psk maps each placeholder's key to what was typed over it;
+  // with no map the placeholders stay, which is what every export uses.
+  function buildText(lines, psk){
+    return lines.map(function(l){
+      if(l.c !== undefined) return l.c;
+      if(l.psk) return l.pre + ((psk && psk[l.psk]) || l.ph) + l.post;
+      return l.t;
+    }).join("\n");
+  }
+
   /* ============================ STATE ============================ */
 
   var EMPTY = {
@@ -3424,7 +4117,10 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
   var state = {
     raw:"", m:EMPTY, view:"overview", filter:"", activeOnly:true, problemsOnly:false,
     expanded:{}, openChips:{}, fileNames:[], fileMode:false, built:false,
-    flowAuto:{from:false, to:false}, flowCmd:null, flowRes:null
+    flowAuto:{from:false, to:false}, flowCmd:null, flowRes:null,
+    // The builder's form, and the keys typed over its placeholders. The keys live only
+    // here and in the output's own fields - never in the model, never in an export.
+    build:freshBuild(), buildPsk:{}, buildRes:null
   };
 
   function fmtDur(sec){
@@ -4902,6 +5598,218 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
     return html;
   }
 
+  /* ============================ VPN BUILDER VIEW ============================
+     The form is drawn from state.build, and typing updates state.build and redraws
+     only the commands, so a field never loses focus mid-word. A change that alters
+     the form itself (routing mode, a tunnel switched off) redraws everything.      */
+
+  function bOpt(list, cur){
+    return list.map(function(v){
+      return '<option value="' + esc(v) + '"' + (v === cur ? " selected" : "") + '>' + esc(v) + '</option>';
+    }).join("");
+  }
+  function bFld(label, inner, hint, wide){
+    return '<div class="fld' + (wide ? " wide" : "") + '"><span class="eyebrow">' + esc(label) + '</span>' + inner +
+      (hint !== undefined ? '<span class="hint">' + esc(hint) + '</span>' : '') + '</div>';
+  }
+  function bIn(key, val, ph, extra){
+    return '<input type="text" spellcheck="false" autocomplete="off" data-k="' + esc(key) + '" value="' + esc(val) +
+      '" placeholder="' + esc(ph || "") + '"' + (extra || "") + '>';
+  }
+
+  function renderBuild(){
+    var f = state.build, res = state.buildRes = buildVpn(state.m, f), ctx = res.ctx, c = f.c;
+    var bgp = f.mode === "bgp";
+    var html = '<div class="card"><div class="card-head"><span class="card-name">New VPN to a remote site</span>' +
+      '<span class="spacer"></span><span class="eyebrow">local side read from the paste &middot; remote side typed in</span></div>' +
+      '<div class="attrs"><span class="eyebrow">Read from</span>' +
+        '<span class="attr">' + (state.m.stmtCount ? "<b>show configuration</b> found" : "<b>show configuration</b> not in the paste") + '</span>' +
+        '<span class="attr">' + (ctx.haveLive ? "<b>show route</b> found" : "<b>show route</b> not in the paste") + '</span>' +
+        '<span class="attr">both are in the one-shot block above</span></div>' +
+      '<div class="flow-form">' +
+      bFld("Remote site name", bIn("site", f.site, "NYC"), "goes into every object name") +
+      bFld("Routing", '<select data-k="mode" data-rr="1">' +
+        '<option value="static"' + (bgp ? "" : " selected") + '>static routes</option>' +
+        '<option value="bgp"' + (bgp ? " selected" : "") + '>eBGP + BFD</option></select>',
+        bgp ? "routes learned from the peer" : "floating static routes over st0") +
+      bFld("VPN zone", bIn("vpnZone", f.vpnZone, ctx.vpnZone || "VPN", ' list="buildZones"') +
+        '<datalist id="buildZones">' + ctx.zones.map(function(z){ return '<option value="' + esc(z) + '"></option>'; }).join("") + '</datalist>',
+        ctx.vpnZone ? "where the other st0 units are" : "no st0 in any zone yet - a new zone");
+    if(bgp){
+      html += bFld("Local AS", bIn("localAs", f.localAs, ctx.localAs || "65001"), ctx.localAs ? "already configured on this box" : "not set on this box yet") +
+              bFld("Remote AS", bIn("remoteAs", f.remoteAs, "65002"), "");
+    } else {
+      var mon = f.monitor === null || f.monitor === undefined ? ctx.monitor : !!f.monitor;
+      html += bFld("Backup preference", bIn("backupPref", f.backupPref, ctx.backupPref || "10"),
+                   ctx.backupPref ? "what this box's other backup tunnels use" : "for a tunnel ranked below 1") +
+              bFld("VPN monitor", '<label class="chk"><input type="checkbox" data-k="monitor"' + (mon ? " checked" : "") +
+                   '> ping the far tunnel address</label>', ctx.monitor ? "the box's other VPNs use it" : "");
+    }
+    html += bFld("Remote networks", '<textarea spellcheck="false" data-k="remoteLans" placeholder="10.20.0.0/16, 10.21.4.0/24">' +
+              esc(f.remoteLans) + '</textarea>', "the far side's LANs - commas, spaces or one per line", true) +
+      '</div></div>';
+
+    // Tunnels: one row per ISP found in the paste.
+    html += '<div class="card"><div class="card-head"><span class="card-name">Tunnels</span>' +
+      '<span class="cmd">one per ISP</span><span class="spacer"></span>' +
+      '<span class="eyebrow">ISPs are the interfaces a static default route leaves by</span></div>';
+    if(!ctx.isps.length){
+      html += '<div class="notes">' + noteHTML({ level:"bad", text:"No ISP found. The builder takes each one from a static default route (0.0.0.0/0 to a gateway via an interface), and the paste has none." }) + '</div>';
+    } else {
+      html += '<div class="table-in"><table class="tun"><thead><tr><th>Use</th><th>ISP</th><th>Name</th><th>Peer address</th><th>Rank</th>' +
+        '<th>st0 unit</th><th>Local tunnel addr</th><th>Remote tunnel addr</th></tr></thead><tbody>' +
+        res.tunnels.map(function(t){
+          var T = f.tunnels[t.isp.iface] || {}, k = ' data-t="' + esc(t.isp.iface) + '"';
+          function cell(fld, val, ph, cls){
+            return '<td><input class="bcell' + (cls ? " " + cls : "") + '" type="text" spellcheck="false" autocomplete="off"' + k +
+              ' data-f="' + fld + '" value="' + esc(val == null ? "" : val) + '" placeholder="' + esc(ph) + '"></td>';
+          }
+          var sub = ["via " + t.isp.gw, t.isp.zone ? "zone " + t.isp.zone : "no zone",
+                     t.isp.instance ? "instance " + t.isp.instance : "", t.isp.addr ? "local " + t.isp.addr : "no address",
+                     t.isp.pref ? "pref " + t.isp.pref : ""].filter(Boolean).join(" · ");
+          return '<tr' + (t.use ? "" : ' class="inactive"') + '><td><input type="checkbox"' + k + ' data-f="use" data-rr="1"' + (t.use ? " checked" : "") + '></td>' +
+            '<td>' + esc(t.isp.iface) + '<div class="sub">' + esc(sub) + '</div></td>' +
+            cell("name", T.name, "ISP" + (res.tunnels.indexOf(t) + 1)) +
+            cell("peer", T.peer, "peer public IP") +
+            cell("rank", T.rank, String(res.tunnels.indexOf(t) === 0 ? 1 : 2), "narrow") +
+            cell("unit", T.unit, String(t.unitSug), "narrow") +
+            cell("local", T.local, t.localSug) +
+            cell("remote", T.remote, t.remoteSug) + '</tr>';
+        }).join("") + '</tbody></table></div>';
+      html += '<div class="notes">' + noteHTML({ level:"info", text:"Rank 1 is preferred. Give two tunnels the same rank for active/active." +
+        " Blank cells use the grey suggestion: the next free st0 unit, and the next free /30 after the subnets the box's other tunnels use." }) + '</div>';
+    }
+    html += '</div>';
+
+    // Local networks.
+    html += '<div class="card"><div class="card-head"><span class="card-name">Local networks</span>' +
+      '<span class="cmd">connected + static</span><span class="spacer"></span>' +
+      '<span class="eyebrow">main table &middot; not st0, management or an ISP</span></div>';
+    if(!ctx.lans.length) html += '<div class="notes">' + noteHTML({ level:"warn", text:"No connected or static route in inet.0 leaves by an inside interface. Add the local networks below." }) + '</div>';
+    html += ctx.lans.map(function(l){
+      var on = l.coveredBy ? !!f.lanOn[l.prefix] : !f.lanOff[l.prefix];
+      var how = (l.protocol === "Direct" ? "connected on " + l.iface : "static via " + (l.via ? l.via + " on " : "") + l.iface) +
+                (l.zone ? " · zone " + l.zone : " · no zone") + (l.coveredBy ? " · inside " + l.coveredBy : "");
+      return '<label class="lanrow' + (on ? "" : " off") + '"><input type="checkbox" data-lan="' + esc(l.prefix) + '"' +
+        (l.coveredBy ? ' data-covered="1"' : "") + (on ? " checked" : "") + ' data-rr="1">' +
+        '<span class="pfx">' + esc(l.prefix) + '</span><span class="how">' + esc(how) + '</span></label>';
+    }).join("");
+    html += '<div class="lan-add">' + bFld("Add networks", bIn("extraLans", f.extraLans, "10.30.0.0/16"),
+      "anything the list missed, such as routes learned by OSPF") + '</div>';
+    var dyn = state.m.dynamicProtocols.filter(function(p){ return p !== "bgp"; });
+    var ln = [];
+    if(!ctx.haveLive) ln.push({ level:"info", text:"No show route in the paste, so these are the configured routes only. Paste show route for the live table." });
+    if(dyn.length) ln.push({ level:"info", text:dyn.join(", ").toUpperCase() + " is configured. Its routes are not offered here - add any that belong behind this VPN above." });
+    if(ln.length) html += '<div class="notes">' + ln.map(noteHTML).join("") + '</div>';
+    html += '</div>';
+
+    // Crypto.
+    function cSel(key, list, label){ return bFld(label, '<select data-c="' + key + '">' + bOpt(list, c[key]) + '</select>'); }
+    function cIn(key, label){
+      return bFld(label, '<input type="text" spellcheck="false" autocomplete="off" inputmode="numeric" data-c="' + key + '" value="' + esc(c[key]) + '">');
+    }
+    html += '<div class="card"><div class="card-head"><span class="card-name">Crypto</span><span class="spacer"></span>' +
+      '<span class="eyebrow">match these to the remote side</span></div><div class="flow-form">' +
+      cSel("ikeEnc", BUILD_OPTS.ikeEnc, "IKE encryption") +
+      cSel("ikeAuth", BUILD_OPTS.ikeAuth, "IKE authentication") +
+      cSel("dh", BUILD_OPTS.dh, "DH group") +
+      cIn("ikeLife", "IKE lifetime (s)") +
+      cSel("ipsEnc", BUILD_OPTS.ipsEnc, "IPsec encryption") +
+      cSel("ipsAuth", BUILD_OPTS.ipsAuth, "IPsec authentication") +
+      cSel("pfs", BUILD_OPTS.pfs, "PFS group") +
+      cIn("ipsLife", "IPsec lifetime (s)") +
+      cSel("version", BUILD_OPTS.version, "IKE version") +
+      '</div></div>';
+
+    // Commands.
+    html += '<div class="card"><div class="card-head"><span class="card-name">Commands</span><span class="cmd">set</span>' +
+      '<span class="spacer"></span><span class="state idle" id="buildState"></span>' +
+      '<button id="buildCopy" type="button">Copy commands</button></div>' +
+      '<div class="notes hidden" id="buildNotes"></div><div id="buildOut"></div></div>';
+
+    $("build").innerHTML = html;
+    renderBuildOut(res);
+  }
+
+  function renderBuildOut(res){
+    res = res || (state.buildRes = buildVpn(state.m, state.build));
+    var out = $("buildOut");
+    if(!out) return;
+    var st = $("buildState"), copy = $("buildCopy");
+    if(!res.ready){
+      var msg = res.problems.length ? "Fix the problem" + (res.problems.length > 1 ? "s" : "") + " above to build the commands."
+                                    : "Still needed: " + res.missing.join(", ");
+      out.className = "setout pending";
+      out.textContent = msg;
+      st.textContent = "incomplete"; st.className = "state idle";
+      copy.disabled = true;
+    } else {
+      out.className = "setout";
+      out.innerHTML = res.lines.map(function(l){
+        if(l.c !== undefined) return '<div class="ln cm">' + (l.c ? esc(l.c) : "&nbsp;") + '</div>';
+        if(l.psk){
+          var v = state.buildPsk[l.psk] || "";
+          return '<div class="ln">' + esc(l.pre) + '<input class="psk' + (v ? " set" : "") + '" type="text" spellcheck="false" autocomplete="off"' +
+            ' data-psk="' + esc(l.psk) + '" value="' + esc(v) + '" placeholder="' + esc(l.ph) + '" aria-label="pre-shared key for ' + esc(l.psk) + '">' +
+            esc(l.post) + '</div>';
+        }
+        return '<div class="ln">' + esc(l.t) + '</div>';
+      }).join("");
+      var n = res.lines.filter(function(l){ return l.t || l.psk; }).length;
+      st.textContent = plural(n, "line"); st.className = "state up";
+      copy.disabled = false;
+    }
+    renderBuildNotes(res);
+  }
+
+  // Problems with the input first, then what the paste says about the result, then the
+  // keys - the one thing that must change before this goes onto a box.
+  function pskNotes(res){
+    if(!res.ready) return [];
+    var keys = res.lines.filter(function(l){ return l.psk; }), out = [];
+    var blank = keys.filter(function(l){ return !state.buildPsk[l.psk]; }).length;
+    if(blank) out.push({ level:"warn", text:plural(blank, "pre-shared key is", "pre-shared keys are") + " still a placeholder. Type each key into its highlighted field before copying - a placeholder would commit as the key." });
+    keys.forEach(function(l){
+      var v = state.buildPsk[l.psk] || "";
+      if(/["\\\r\n]/.test(v)) out.push({ level:"bad", text:"The key for " + l.psk + " has a quote, backslash or line break, which the ascii-text string cannot carry as typed." });
+    });
+    return out;
+  }
+  function renderBuildNotes(res){
+    var el = $("buildNotes");
+    if(!el) return;
+    var all = res.problems.map(function(t){ return { level:"bad", text:t }; }).concat(pskNotes(res));
+    var order = { bad:0, warn:1, info:2 };
+    all = all.concat(res.notes.slice().sort(function(a, b){ return order[a.level] - order[b.level]; }));
+    el.innerHTML = all.map(noteHTML).join("");
+    el.classList.toggle("hidden", !all.length);
+  }
+
+  function onBuildInput(e){
+    var el = e.target, f = state.build;
+    if(!el || !el.getAttribute) return;
+    if(el.classList.contains("psk")){
+      state.buildPsk[el.getAttribute("data-psk")] = el.value;
+      el.classList.toggle("set", !!el.value);
+      if(state.buildRes) renderBuildNotes(state.buildRes);
+      return;
+    }
+    var k = el.getAttribute("data-k"), t = el.getAttribute("data-t"), lan = el.getAttribute("data-lan"), ck = el.getAttribute("data-c");
+    var val = el.type === "checkbox" ? el.checked : el.value;
+    if(k) f[k] = val;
+    else if(t){
+      f.tunnels[t] = f.tunnels[t] || {};
+      f.tunnels[t][el.getAttribute("data-f")] = val;
+    }
+    else if(lan){
+      if(el.getAttribute("data-covered")) f.lanOn[lan] = val; else f.lanOff[lan] = !val;
+    }
+    else if(ck) f.c[ck] = val;
+    else return;
+    if(el.getAttribute("data-rr") && e.type === "change") renderBuild();
+    else renderBuildOut();
+  }
+
   /* ============================ RENDER DISPATCH ============================ */
 
   function render(){
@@ -4915,6 +5823,7 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
     $("tableWrap").classList.toggle("on", tableView);
     $("diagramWrap").classList.toggle("on", v === "diagram");
     $("flow").classList.toggle("on", v === "flow");
+    $("build").classList.toggle("on", v === "build");
 
     if(v === "overview")      renderOverview();
     else if(v === "ifaces")   renderIfaceTable();
@@ -4924,14 +5833,15 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
     else if(v === "policies") renderPolicyTable();
     else if(v === "vpn")      renderVpnCards();
     else if(v === "flow")     renderFlow();
+    else if(v === "build")    renderBuild();
     else if(v === "logging")  renderLogging();
   }
 
   function setView(v){
     state.view = v;
     var ids = { overview:"viewOverview", ifaces:"viewIfaces", zones:"viewZones", routes:"viewRoutes",
-                diagram:"viewDiagram", policies:"viewPolicies", vpn:"viewVpn", flow:"viewFlow",
-                logging:"viewLogging" };
+                diagram:"viewDiagram", policies:"viewPolicies", vpn:"viewVpn", build:"viewBuild",
+                flow:"viewFlow", logging:"viewLogging" };
     for(var k in ids){
       if(ids.hasOwnProperty(k)) $(ids[k]).setAttribute("aria-pressed", String(k === v));
     }
@@ -5152,6 +6062,20 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
   }
 
   // Everything the report knows, in reading order. cols may depend on the model.
+  // The builder's commands, with every key left as its placeholder. What was typed over
+  // a placeholder exists only in the output field it was typed into.
+  var BUILD_COLS = ["Step","Command"];
+  function buildExportRows(){
+    var res = buildVpn(state.m, state.build);
+    if(!res.ready) return [];
+    return res.lines.filter(function(l){ return l.t || l.psk; }).map(function(l){ return [l.s, buildText([l])]; });
+  }
+  function buildMarkdown(){
+    var res = buildVpn(state.m, state.build);
+    if(!res.ready) return "";
+    return "```\n" + buildText(res.lines) + "\n```\n";
+  }
+
   var SECTIONS = [
     { key:"device",               title:"Device",                     cols:function(){ return ["Field","Value"]; }, rows:deviceRows },
     { key:"findings",             title:"Findings",                   cols:function(){ return FINDING_COLS; }, rows:findingRows },
@@ -5169,7 +6093,8 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
     { key:"policy-logging",       title:"What each policy logs",      cols:polLogCols,                         rows:polLogRows },
     { key:"hit-counts",           title:"Policy hit counts",          cols:function(){ return HIT_COLS; },     rows:hitRows },
     { key:"config-groups",        title:"Config groups",              cols:function(){ return GROUP_COLS; },   rows:groupRows },
-    { key:"flow-match",           title:"Flow test",                  cols:function(){ return FLOW_COLS; },    rows:flowExportRows }
+    { key:"flow-match",           title:"Flow test",                  cols:function(){ return FLOW_COLS; },    rows:flowExportRows },
+    { key:"vpn-build",            title:"New VPN commands",           cols:function(){ return BUILD_COLS; },   rows:buildExportRows }
   ];
   function section(key){
     for(var i=0;i<SECTIONS.length;i++) if(SECTIONS[i].key === key) return SECTIONS[i];
@@ -5180,7 +6105,7 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
   // route-to-zone join it draws.
   var VIEW_SECTION = { overview:"findings", ifaces:"interfaces", zones:"zones", routes:"routes",
                        diagram:"routes", policies:"policies", vpn:"ipsec-vpns", flow:"flow-match",
-                       logging:"policy-logging" };
+                       logging:"policy-logging", build:"vpn-build" };
   function viewSection(){ return section(VIEW_SECTION[state.view] || "routes"); }
 
   function exportCols(){ return viewSection().cols(); }
@@ -5201,7 +6126,7 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
   }
   function exportName(){
     var base = { overview:"findings", ifaces:"interfaces", zones:"zones", policies:"security-policies",
-                 vpn:"ipsec-vpns", flow:"flow-match", logging:"logging" }[state.view] || "routes-by-zone";
+                 vpn:"ipsec-vpns", flow:"flow-match", logging:"logging", build:"vpn-build" }[state.view] || "routes-by-zone";
     return hostSlug() + base;
   }
 
@@ -5260,6 +6185,7 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
   }
 
   function toMarkdown(){
+    if(state.view === "build") return buildMarkdown() || mdTable(exportCols(), exportRows());
     var lead = state.view === "flow" ? flowMarkdownHead() : (state.view === "logging" ? loggingMarkdownHead() : "");
     return lead + mdTable(exportCols(), exportRows());
   }
@@ -5279,6 +6205,10 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
       out.push("## " + sec.title, "");
       if(sec.key === "flow-match" && rows.length) out.push(flowMarkdownHead());
       if(sec.key === "logging-destinations") out.push("Security log mode: " + (m.logging.sec.mode || "not set"), "");
+      if(sec.key === "vpn-build"){
+        out.push(rows.length ? "Pre-shared keys are placeholders here.\n\n" + buildMarkdown() : "_Not filled in._", "");
+        return;
+      }
       out.push(rows.length ? mdTable(sec.cols(), rows) : "_Nothing in this paste._", "");
     });
     return out.join("\n");
@@ -5477,6 +6407,7 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
       $("tableWrap").classList.remove("on");
       $("diagramWrap").classList.remove("on");
       $("flow").classList.remove("on");
+      $("build").classList.remove("on");
       showMsg(text.trim() ? "Nothing recognised" : "Nothing to parse", nothingReport(text, m));
       return;
     }
@@ -5570,6 +6501,9 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
     $("tableWrap").classList.remove("on");
     $("diagramWrap").classList.remove("on");
     $("flow").classList.remove("on");
+    $("build").classList.remove("on");
+    $("build").innerHTML = "";
+    state.build = freshBuild(); state.buildPsk = {}; state.buildRes = null;
     ["flowSrc","flowDst","flowSport","flowDport","flowCount","flowResult"].forEach(function(id){ $(id).value = ""; });
     $("flowProto").value = "tcp";
     state.flowAuto = {from:false, to:false};
@@ -5602,6 +6536,10 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
     $("flowProto").value = "tcp"; $("flowSport").value = ""; $("flowDport").value = "443";
     $("flowCount").value = "2";
     $("flowResult").value = SAMPLE_MATCH;
+    state.build = freshBuild(); state.buildPsk = {};
+    state.build.site = "BRANCH2";
+    state.build.remoteLans = "10.50.0.0/16";
+    state.build.tunnels = { "reth1.0":{ peer:"192.0.2.150" }, "reth2.0":{ peer:"192.0.2.151" } };
     doParse();
   });
 
@@ -5651,6 +6589,7 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
   $("viewDiagram").addEventListener("click",  function(){ setView("diagram"); });
   $("viewPolicies").addEventListener("click", function(){ setView("policies"); });
   $("viewVpn").addEventListener("click",      function(){ setView("vpn"); });
+  $("viewBuild").addEventListener("click",    function(){ setView("build"); });
   $("viewFlow").addEventListener("click",     function(){ setView("flow"); });
   $("viewLogging").addEventListener("click",  function(){ setView("logging"); });
 
@@ -5682,6 +6621,14 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
   });
   $("flowFrom").addEventListener("change", function(){ state.flowAuto.from = false; renderFlow(); });
   $("flowTo").addEventListener("change",   function(){ state.flowAuto.to   = false; renderFlow(); });
+  $("build").addEventListener("input",  onBuildInput);
+  $("build").addEventListener("change", onBuildInput);
+  $("build").addEventListener("click", function(e){
+    if(!e.target || e.target.id !== "buildCopy") return;
+    var res = state.buildRes;
+    if(res && res.ready) copyText(buildText(res.lines, state.buildPsk) + "\n", e.target);
+  });
+
   $("flowCopy").addEventListener("click", function(e){
     if(state.flowCmd && state.flowCmd.cmd) copyText(state.flowCmd.cmd, e.currentTarget);
   });
@@ -5706,6 +6653,10 @@ Policy: allow-web, action-type: permit, State: enabled, Index: 4
   window.__parseLogging       = function(t){ return parseConfig(t).logging; };
   window.__parseHitCount      = parseHitCount;
   window.__exportEverything   = exportEverything;
+  window.__vpnContext         = function(){ return vpnContext(state.m); };
+  window.__buildVpn           = function(f){ return buildVpn(state.m, f); };
+  window.__freshBuild         = freshBuild;
+  window.__buildText          = buildText;
 
   /* ============================ SAMPLE ============================ */
 

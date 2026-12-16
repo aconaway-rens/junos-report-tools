@@ -2627,6 +2627,288 @@ describe("junos-config-report / logging DOM", () => {
   });
 });
 
+/* ------------------------------------------------------------- vpn builder -- */
+
+// Modelled on a real cluster: two ISPs as default routes at preference 5 and 8, LANs
+// behind static routes to an inside router, other VPNs on st0 at 5/8, management out
+// fxp0, NAT addresses as Receive. Addresses are documentation and private ranges.
+const BUILD_ROUTES = `admin@lab-srx> show route
+
+inet.0: 30 destinations, 34 routes (30 active, 0 holddown, 0 hidden)
++ = Active Route, - = Last Active, * = Both
+
+0.0.0.0/0          *[Static/5] 84w3d 00:02:06
+                    >  to 203.0.113.49 via reth2.0
+                    [Static/8] 84w3d 00:02:06
+                    >  to 198.51.100.1 via reth1.0
+8.8.8.8/32         *[Static/5] 84w3d 00:02:06
+                    >  to 198.51.100.1 via reth1.0
+10.0.15.1/32       *[Direct/0] 84w3d 00:02:09
+                    >  via lo0.0
+10.1.1.0/30        *[Direct/0] 12w5d 10:56:22
+                    >  via st0.111
+10.1.1.1/32        *[Local/0] 12w5d 10:56:22
+                       Local via st0.111
+10.1.1.4/30        *[Direct/0] 1w0d 03:22:28
+                    >  via st0.112
+10.1.4.4/30        *[Direct/0] 1d 07:12:38
+                    >  via st0.118
+10.10.14.0/24      *[Static/5] 84w3d 00:02:06
+                    >  to 192.168.206.1 via fxp0.0
+10.10.96.0/22      *[Static/5] 84w3d 00:02:06
+                    >  to 10.10.96.254 via reth3.0
+10.10.96.0/24      *[Direct/0] 84w3d 00:02:09
+                    >  via reth3.0
+10.10.96.1/32      *[Local/0] 84w3d 00:02:09
+                       Local via reth3.0
+10.10.96.35/32     *[Static/1] 84w3d 00:02:05
+                       Receive
+10.10.100.0/22     *[Static/5] 1w0d 03:22:28
+                    >  via st0.112
+                    [Static/8] 12w5d 10:56:22
+                    >  via st0.111
+10.10.108.0/24     *[Direct/0] 84w3d 00:02:09
+                    >  via reth4.0
+10.10.109.0/24     *[Direct/0] 84w3d 00:02:09
+                    >  via reth5.0
+10.77.77.0/24      *[Static/5] 83w4d 22:49:58
+                    >  via st0.140
+198.51.100.0/28    *[Direct/0] 84w3d 00:02:07
+                    >  via reth1.0
+198.51.100.2/32    *[Local/0] 84w3d 00:02:07
+                       Local via reth1.0
+203.0.113.48/28    *[Direct/0] 84w3d 00:02:09
+                    >  via reth2.0
+203.0.113.50/32    *[Local/0] 84w3d 00:02:09
+                       Local via reth2.0
+172.31.0.0/16      *[BGP/170] 06:49:30, MED 100, localpref 100
+                      AS path: 64512 I, validation-state: unverified
+                    >  to 169.254.108.245 via st0.121
+192.168.40.0/22    *[Static/5] 84w3d 00:02:06
+                    >  to 192.168.55.254 via reth0.0
+192.168.48.0/21    *[Static/5] 84w3d 00:02:06
+                    >  to 192.168.55.254 via reth0.0
+192.168.55.0/24    *[Direct/0] 84w3d 00:02:09
+                    >  via reth0.0
+192.168.206.0/29   *[Direct/0] 84w3d 00:02:09
+                    >  via fxp0.0
+
+ISP1-route-table.inet.0: 2 destinations, 2 routes (2 active, 0 holddown, 0 hidden)
++ = Active Route, - = Last Active, * = Both
+
+0.0.0.0/0          *[Static/5] 84w3d 00:02:06
+                    >  to 198.51.100.1 via reth1.0
+
+admin@lab-srx> `;
+
+const BUILD_CFG = `
+set system host-name lab-srx
+set interfaces reth0 unit 0 family inet address 192.168.55.1/24
+set interfaces reth1 unit 0 family inet address 198.51.100.2/28
+set interfaces reth2 unit 0 family inet address 203.0.113.50/28
+set interfaces reth3 unit 0 family inet address 10.10.96.1/24
+set interfaces st0 unit 111 family inet address 10.1.1.1/30
+set interfaces st0 unit 112 family inet address 10.1.1.5/30
+set interfaces fxp0 unit 0 family inet address 192.168.206.2/29
+set routing-options autonomous-system 65010
+set routing-options static route 0.0.0.0/0 next-hop 203.0.113.49
+set routing-options static route 0.0.0.0/0 qualified-next-hop 198.51.100.1 preference 8
+set routing-options static route 10.10.96.0/22 next-hop 10.10.96.254
+set routing-options static route 192.168.40.0/22 next-hop 192.168.55.254
+set routing-options static route 10.10.100.0/22 next-hop st0.112
+set routing-options static route 10.10.14.0/24 next-hop 192.168.206.1
+set security zones security-zone trust interfaces reth0.0
+set security zones security-zone trust interfaces reth3.0
+set security zones security-zone untrust host-inbound-traffic system-services ping
+set security zones security-zone untrust interfaces reth1.0
+set security zones security-zone untrust interfaces reth2.0 host-inbound-traffic system-services ike
+set security zones security-zone vpn interfaces st0.111
+set security zones security-zone vpn interfaces st0.112
+set security address-book global address lan-55 192.168.55.0/24
+set security policies from-zone trust to-zone vpn policy deny-rest match source-address any
+set security policies from-zone trust to-zone vpn policy deny-rest match destination-address any
+set security policies from-zone trust to-zone vpn policy deny-rest match application any
+set security policies from-zone trust to-zone vpn policy deny-rest then deny
+set security ike gateway gw-old address 192.0.2.99
+set security ike gateway gw-old external-interface reth2.0
+`;
+
+function builder(text){
+  const t = load("junos-config-report.html");
+  t.$("raw").value = text;
+  t.$("parseBtn").click();
+  return t;
+}
+function form(t, over){
+  const f = t.window.__freshBuild();
+  f.site = "NYC"; f.remoteLans = "10.20.0.0/16";
+  f.tunnels = { "reth2.0":{ peer:"192.0.2.10" }, "reth1.0":{ peer:"192.0.2.20" } };
+  return Object.assign(f, over || {});
+}
+const cmds = res => res.lines.filter(l => l.t || l.psk).map(l => l.t || (l.pre + l.ph + l.post));
+
+describe("junos-config-report / vpn builder", () => {
+  it("reads the ISPs, LANs, free units and backup preference out of show route alone", () => {
+    const t = builder(BUILD_ROUTES), ctx = t.window.__vpnContext();
+    eq(ctx.isps.map(i => [i.iface, i.gw, i.addr, i.pref]),
+       [["reth2.0","203.0.113.49","203.0.113.50","5"], ["reth1.0","198.51.100.1","198.51.100.2","8"]],
+       "main table first, by preference, each address from its Local route");
+    eq(ctx.lans.map(l => l.prefix + (l.coveredBy ? " in " + l.coveredBy : "")),
+       ["10.10.96.0/22","10.10.96.0/24 in 10.10.96.0/22","10.10.108.0/24","10.10.109.0/24",
+        "192.168.40.0/22","192.168.48.0/21","192.168.55.0/24 in 192.168.48.0/21"],
+       "connected and static only; not st0, fxp0, lo0, an ISP, Receive or BGP");
+    eq(ctx.maxUnit, 140);
+    eq(ctx.backupPref, "8", "the preference the other backup tunnels use");
+  });
+
+  it("writes primary/backup static commands with a placeholder for each key", () => {
+    const t = builder(BUILD_ROUTES), res = t.window.__buildVpn(form(t));
+    ok(res.ready, JSON.stringify(res.missing.concat(res.problems)));
+    const c = cmds(res);
+    includes(c.join("\n"), "set interfaces st0 unit 141 family inet address 10.1.4.9/30", "next unit, next /30 after the box's own");
+    includes(c.join("\n"), "set interfaces st0 unit 142 family inet address 10.1.4.13/30");
+    includes(c.join("\n"), "set routing-options static route 192.0.2.10/32 next-hop 203.0.113.49");
+    includes(c.join("\n"), "set routing-options static route 192.0.2.20/32 next-hop 198.51.100.1");
+    includes(c.join("\n"), "set security ike gateway GW-NYC-ISP1 local-address 203.0.113.50");
+    includes(c.join("\n"), 'set security ike policy IKE-POL-NYC-ISP1 pre-shared-key ascii-text "<PSK-NYC-ISP1>"');
+    includes(c.join("\n"), "set routing-options static route 10.20.0.0/16 next-hop st0.141");
+    includes(c.join("\n"), "set routing-options static route 10.20.0.0/16 qualified-next-hop st0.142 preference 8");
+    excludes(c.join("\n"), "authentication-algorithm hmac", "GCM carries its own integrity");
+    ok(res.notes.some(n => n.level === "warn" && /no configuration/.test(n.text)), "says the config is missing, once");
+    excludes(c.join("\n"), "security policies", "no policies without zones to put them in");
+  });
+
+  it("uses the configuration: zones, IKE host-inbound, existing names and the policy order", () => {
+    const t = builder(BUILD_CFG), ctx = t.window.__vpnContext();
+    eq(ctx.isps.map(i => [i.iface, i.zone]), [["reth2.0","untrust"], ["reth1.0","untrust"]]);
+    eq(ctx.vpnZone, "vpn");
+    const res = t.window.__buildVpn(form(t, { tunnels:{ "reth2.0":{ peer:"192.0.2.99" }, "reth1.0":{ peer:"192.0.2.20" } } }));
+    ok(res.ready);
+    const c = cmds(res).join("\n");
+    includes(c, "set interfaces st0 unit 113 family inet address 10.1.1.9/30");
+    includes(c, "set security zones security-zone vpn interfaces st0.113 host-inbound-traffic system-services ping");
+    excludes(c, "interfaces reth2.0 host-inbound-traffic", "reth2.0 already allows IKE");
+    includes(c, "set security zones security-zone untrust host-inbound-traffic system-services ike",
+             "zone-level, because an interface-level block would drop the zone's ping on reth1.0");
+    includes(c, "address-set VPN-NYC-LOCAL address lan-55", "an existing address for the same prefix is reused");
+    excludes(c, "address NET-192.168.55.0_24");
+    includes(c, "insert security policies from-zone trust to-zone vpn policy TO-NYC before policy deny-rest");
+    excludes(c, "insert security policies from-zone vpn to-zone trust");
+    ok(res.notes.some(n => /already the address of IKE gateway gw-old/.test(n.text)));
+  });
+
+  it("flags overlaps, taken units, a shared peer and bad input", () => {
+    const t = builder(BUILD_CFG);
+    let res = t.window.__buildVpn(form(t, { remoteLans:"10.10.96.0/24 10.10.100.0/22",
+      tunnels:{ "reth2.0":{ peer:"192.0.2.10", unit:"111" }, "reth1.0":{ peer:"192.0.2.10" } } }));
+    ok(res.ready, "warnings do not stop the commands");
+    const bad = res.notes.filter(n => n.level === "bad").map(n => n.text).join("\n");
+    includes(bad, "Remote network 10.10.96.0/24 overlaps local 10.10.96.0/22");
+    includes(bad, "10.10.100.0/22 is already routed by another VPN");
+    includes(bad, "st0.111 already exists");
+    includes(bad, "Two tunnels go to 192.0.2.10");
+
+    res = t.window.__buildVpn(form(t, { site:"N Y C", remoteLans:"10.20.0.1/16" }));
+    ok(!res.ready);
+    includes(res.problems.join("\n"), "has host bits set - the network is 10.20.0.0/16");
+    includes(res.problems.join("\n"), "Site name");
+
+    res = t.window.__buildVpn(form(t, { site:"", tunnels:{} }));
+    ok(!res.ready);
+    eq(res.missing, ["remote site name", "peer address for ISP1", "peer address for ISP2"]);
+  });
+
+  it("writes eBGP by rank, keeps the configured AS, and adds multipath for equal ranks", () => {
+    const t = builder(BUILD_CFG);
+    let c = cmds(t.window.__buildVpn(form(t, { mode:"bgp", remoteAs:"65002" }))).join("\n");
+    excludes(c, "set routing-options autonomous-system", "65010 is already configured");
+    includes(c, "set protocols bgp group VPN-NYC neighbor 10.1.1.10 import VPN-NYC-IMPORT-R1");
+    includes(c, 'set policy-options policy-statement VPN-NYC-EXPORT-R2 term LANS then as-path-prepend "65010"');
+    includes(c, "VPN-NYC-IMPORT-R2 term LANS then local-preference 150");
+    includes(c, "host-inbound-traffic protocols bgp");
+    excludes(c, "multipath");
+    c = cmds(t.window.__buildVpn(form(t, { mode:"bgp", remoteAs:"65002",
+      tunnels:{ "reth2.0":{ peer:"192.0.2.10" }, "reth1.0":{ peer:"192.0.2.20", rank:"1" } } }))).join("\n");
+    includes(c, "set protocols bgp group VPN-NYC multipath");
+    includes(c, "set routing-options forwarding-table export ECMP-LB");
+
+    const live = builder(BUILD_ROUTES);
+    const res = live.window.__buildVpn(form(live, { mode:"bgp", localAs:"65001", remoteAs:"65002" }));
+    ok(res.notes.some(n => n.level === "bad" && /already has an AS/.test(n.text)), "live BGP with no AS to read");
+  });
+
+  it("puts a typed key into the copied commands and nowhere else", () => {
+    const t = load("junos-config-report.html");
+    t.$("sampleBtn").click();
+    t.$("viewBuild").click();
+    eq(t.errors, []);
+    ok(t.$("build").classList.contains("on"));
+    eq(t.$("viewBuild").getAttribute("aria-pressed"), "true");
+    includes(t.text("build"), "show configuration found");
+    const psk = t.doc.querySelectorAll("#buildOut input.psk");
+    eq(psk.length, 2, "one key field per tunnel");
+    includes(t.text("buildNotes"), "2 pre-shared keys are still a placeholder");
+    psk[0].value = "Sup3r-Secret-Key";
+    psk[0].dispatchEvent(new t.window.Event("input", { bubbles:true }));
+    includes(t.text("buildNotes"), "1 pre-shared key is still a placeholder");
+
+    let copied = "";
+    Object.defineProperty(t.window.navigator, "clipboard", { configurable:true,
+      value:{ writeText: s => { copied = s; return Promise.resolve(); } } });
+    t.$("buildCopy").click();
+    includes(copied, 'pre-shared-key ascii-text "Sup3r-Secret-Key"');
+    includes(copied, '"<PSK-BRANCH2-ISP2>"');
+
+    t.$("mdBtn").click();
+    includes(copied, "```");
+    excludes(copied, "Sup3r-Secret-Key", "Markdown export");
+    includes(copied, "<PSK-BRANCH2-ISP1>");
+    const files = t.window.__exportEverything();
+    ok(files.some(f => /vpn-build\.csv$/.test(f.name)));
+    files.forEach(f => excludes(f.text, "Sup3r-Secret-Key", f.name));
+
+    t.$("clearBtn").click();
+    t.$("sampleBtn").click();
+    t.$("viewBuild").click();
+    eq(t.doc.querySelector("#buildOut input.psk").value, "", "Clear forgets the key");
+  });
+
+  it("keeps a field's focus while typing, and redraws the form on a structural change", () => {
+    const t = load("junos-config-report.html");
+    t.$("sampleBtn").click();
+    t.$("viewBuild").click();
+    const site = t.doc.querySelector('#build input[data-k="site"]');
+    site.value = "HQ";
+    site.dispatchEvent(new t.window.Event("input", { bubbles:true }));
+    ok(t.doc.querySelector('#build input[data-k="site"]') === site, "the input was not replaced");
+    includes(t.text("buildOut"), "VPN-HQ-ISP1");
+
+    const mode = t.doc.querySelector('#build select[data-k="mode"]');
+    mode.value = "bgp";
+    mode.dispatchEvent(new t.window.Event("change", { bubbles:true }));
+    ok(t.doc.querySelector('#build input[data-k="remoteAs"]'), "BGP fields appear");
+    includes(t.text("buildOut"), "Still needed: local AS, remote AS");
+
+    const use = t.doc.querySelector('#build input[data-t="reth2.0"][data-f="use"]');
+    use.checked = false;
+    use.dispatchEvent(new t.window.Event("change", { bubbles:true }));
+    eq(t.errors, []);
+  });
+
+  it("escapes what it shows from the paste and refuses a hostile site name", () => {
+    const t = builder(BUILD_CFG.replace(/security-zone vpn/g, 'security-zone "<img src=x onerror=alert(1)>"'));
+    t.$("viewBuild").click();
+    const site = t.doc.querySelector('#build input[data-k="site"]');
+    site.value = "<b>x</b>";
+    site.dispatchEvent(new t.window.Event("input", { bubbles:true }));
+    eq(t.doc.querySelectorAll("#build img").length, 0);
+    ok(![].some.call(t.doc.querySelectorAll("#build b"), b => b.textContent === "x"), "the typed name is text");
+    ok([].some.call(t.doc.querySelectorAll("#build datalist option"), o => o.value === "<img src=x onerror=alert(1)>"), "the zone name stays an attribute value");
+    includes(t.text("buildNotes"), "Site name");
+    eq(t.errors, []);
+  });
+});
+
 /* ------------------------------------------------------------------ report -- */
 
 Promise.all(pending).then(() => {
